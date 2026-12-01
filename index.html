@@ -1,0 +1,2231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Ahente - Real Estate Team Workspace</title>
+  <meta name="description" content="Ahente: Real Estate Team Workspace for Philippine agents and team leaders.">
+  <meta name="theme-color" content="#064e3b">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Ahente">
+  <meta name="application-name" content="Ahente">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="icon" id="faviconLink" type="image/svg+xml" href="">
+  <link rel="apple-touch-icon" id="appleIconLink" href="">
+  <link rel="manifest" id="manifestLink" href="">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            gold: {
+              50: '#fbf7eb', 100: '#f5ecd0', 200: '#ead79f', 300: '#dfc06c',
+              400: '#d4a83f', 500: '#c39a2c', 600: '#a37e22', 700: '#7f611c', 800: '#5e4815'
+            }
+          },
+          fontFamily: {
+            sans: ['Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'Arial', 'sans-serif']
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    html, body { -webkit-tap-highlight-color: transparent; overscroll-behavior-y: none; }
+    body { font-family: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .safe-top { padding-top: env(safe-area-inset-top); }
+    .safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
+    .pb-nav { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
+    .sheet-in { animation: sheetIn .22s ease-out; }
+    .fade-in { animation: fadeIn .18s ease-out; }
+    @keyframes sheetIn { from { transform: translateY(24px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    .spinner { width: 36px; height: 36px; border: 4px solid #d1fae5; border-top-color: #047857; border-radius: 9999px; animation: spin .8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+    input[type=number] { -moz-appearance: textfield; }
+    .field { width: 100%; border: 1px solid #e2e8f0; background: #fff; border-radius: 0.85rem; padding: 0.7rem 0.85rem; font-size: 16px; color: #0f172a; outline: none; }
+    .field:focus { border-color: #059669; box-shadow: 0 0 0 3px rgba(5,150,105,.15); }
+    .label { display: block; font-size: 12px; font-weight: 600; color: #475569; margin-bottom: 4px; }
+    textarea.field { line-height: 1.5; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 antialiased">
+  <div id="app"></div>
+  <div id="modalRoot"></div>
+  <div id="loadingRoot"></div>
+  <div id="toastRoot" class="fixed left-0 right-0 z-[70] flex justify-center pointer-events-none px-4" style="bottom: calc(6.5rem + env(safe-area-inset-bottom));"></div>
+
+<script>
+/* ==========================================================================
+   AHENTE - Real Estate Team Workspace  (frontend v1.0)
+   --------------------------------------------------------------------------
+   CONFIG.API_URL
+   Paste your Google Apps Script Web App URL (ends with /exec) below.
+   Leave it empty to run in Local Demo Mode (data saved on this device only).
+   You can also paste the URL inside the app: Menu > Connect Google Sheet.
+   ========================================================================== */
+const CONFIG = {
+  API_URL: 'https://script.google.com/macros/s/AKfycby_c5hU5JbK93mFSvrsr8IprIV0zpFm3CP5UuM2ZG-0mF8Gam_U88QVG90_JgDmejZj6w/exec',
+  APP_NAME: 'Ahente',
+  SUBTITLE: 'Real Estate Team Workspace',
+  STORAGE_KEY: 'ahente_local_db_v1',
+  SESSION_KEY: 'ahente_session_v1',
+  API_URL_KEY: 'ahente_api_url_v1',
+  CHAT_POLL_MS: 15000,
+  PAGIBIG_RATE: 6.25,
+  BANK_RATE: 7.5,
+  PAGIBIG_TERMS: [10, 15, 20, 25, 30],
+  BANK_TERMS: [5, 10, 15, 20],
+  INCOME_RULE: 0.30,
+  PAGIBIG_MAX_LOAN: 6000000
+};
+
+const DEMO_ACCOUNTS = {
+  leader: { login: 'TL-001', pin: '1234' },
+  agent: { login: 'AG-101', pin: '1111' }
+};
+
+const LEAD_STATUSES = ['New Inquiry', 'Qualified', 'Tripping Scheduled', 'Reserved', 'Closed'];
+const BOOKED_STATUSES = ['Tripping Scheduled', 'Reserved', 'Closed'];
+const PROPERTY_TYPES = ['House and Lot', 'Condo', 'Lot Only'];
+const PROPERTY_STATUSES = ['Available', 'Selling Fast', 'Sold Out'];
+const FINANCING_TYPES = ['Pag-IBIG', 'Bank', 'Cash'];
+const PRIORITIES = ['Urgent', 'Normal'];
+
+const STATUS_STYLE = {
+  'New Inquiry': 'bg-sky-100 text-sky-800',
+  'Qualified': 'bg-violet-100 text-violet-800',
+  'Tripping Scheduled': 'bg-amber-100 text-amber-800',
+  'Reserved': 'bg-gold-100 text-gold-700',
+  'Closed': 'bg-emerald-100 text-emerald-800'
+};
+const STATUS_DOT = {
+  'New Inquiry': 'bg-sky-500', 'Qualified': 'bg-violet-500', 'Tripping Scheduled': 'bg-amber-500',
+  'Reserved': 'bg-gold-500', 'Closed': 'bg-emerald-600'
+};
+const PROP_STATUS_STYLE = {
+  'Available': 'bg-emerald-50 text-emerald-700',
+  'Selling Fast': 'bg-rose-50 text-rose-700',
+  'Sold Out': 'bg-slate-200 text-slate-600'
+};
+const FIN_STYLE = {
+  'Pag-IBIG': 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  'Bank': 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  'Cash': 'bg-gold-50 text-gold-700 border-gold-200'
+};
+
+const TEMPLATES = [
+  { id: 'family', label: 'FB Ad for Families' },
+  { id: 'ofw', label: 'FB Ad for OFW Investors' },
+  { id: 'reply', label: 'First Reply to Inquiry' },
+  { id: 'objection', label: 'Price Objection Handler' },
+  { id: 'followup', label: '3-Day Non-Pushy Follow-Up' }
+];
+
+/* ============================== UTILITIES ================================ */
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = (s) => String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const num = (v) => { if (typeof v === 'number') return isFinite(v) ? v : 0; const n = parseFloat(String(v === null || v === undefined ? '' : v).replace(/[^0-9.\-]/g, '')); return isNaN(n) ? 0 : n; };
+const peso = (n) => '₱' + num(n).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const pesoWhole = (n) => '₱' + Math.round(num(n)).toLocaleString('en-PH');
+const plainPeso = (n) => 'PHP ' + num(n).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const plainPesoWhole = (n) => 'PHP ' + Math.round(num(n)).toLocaleString('en-PH');
+const uid = (p) => p + '-' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 5).toUpperCase();
+const nowIso = () => new Date().toISOString();
+const firstName = (name) => String(name || '').split(' ')[0];
+const initials = (name) => String(name || '?').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
+
+function isoDay(offset = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function fmtDate(iso) {
+  if (!iso) return '';
+  const p = String(iso).slice(0, 10).split('-').map(Number);
+  if (p.length < 3 || !p[0]) return String(iso);
+  return new Date(p[0], p[1] - 1, p[2]).toLocaleDateString('en-PH', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+}
+function fmtStamp(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  return d.toLocaleString('en-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+function timeAgo(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  const s = Math.floor((Date.now() - d.getTime()) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return Math.floor(s / 60) + 'm ago';
+  if (s < 86400) return Math.floor(s / 3600) + 'h ago';
+  if (s < 604800) return Math.floor(s / 86400) + 'd ago';
+  return d.toLocaleDateString('en-PH', { month: 'short', day: 'numeric' });
+}
+function province(location) {
+  const parts = String(location || '').split(',').map((x) => x.trim()).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : 'Other';
+}
+function highlightsOf(p) {
+  return String(p.highlights || '').split('|').map((x) => x.trim()).filter(Boolean);
+}
+function plainText(text) {
+  return String(text).replace(/[*#_~`]/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+function greeting() {
+  const h = new Date().getHours();
+  if (h < 12) return 'Magandang umaga';
+  if (h < 18) return 'Magandang hapon';
+  return 'Magandang gabi';
+}
+
+const ICONS = {
+  home: 'M2.25 12l8.954-8.955c.44-.439 1.152-.439 1.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75M8.25 21h8.25',
+  building: 'M2.25 21h19.5m-18-18v18m10.5-18v18m6-13.5V21M6.75 6.75h.75m-.75 3h.75m-.75 3h.75m3-6h.75m-.75 3h.75m-.75 3h.75M6.75 21v-3.375c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21M3 3h12m-.75 4.5H21m-3.75 3.75h.008v.008h-.008v-.008zm0 3h.008v.008h-.008v-.008zm0 3h.008v.008h-.008v-.008z',
+  calculator: 'M15.75 15.75V18m-7.5-6.75h.008v.008H8.25v-.008zm0 2.25h.008v.008H8.25V13.5zm0 2.25h.008v.008H8.25v-.008zm0 2.25h.008v.008H8.25V18zm2.498-6.75h.007v.008h-.007v-.008zm0 2.25h.007v.008h-.007V13.5zm0 2.25h.007v.008h-.007v-.008zm0 2.25h.007v.008h-.007V18zm2.504-6.75h.008v.008h-.008v-.008zm0 2.25h.008v.008h-.008V13.5zm2.498-6.75h.008v.008h-.008v-.008zm0 2.25h.008v.008h-.008V13.5zM8.25 6h7.5v2.25h-7.5V6zM12 2.25c-1.892 0-3.758.11-5.593.322C5.307 2.7 4.5 3.65 4.5 4.757V19.5a2.25 2.25 0 002.25 2.25h10.5a2.25 2.25 0 002.25-2.25V4.757c0-1.108-.806-2.057-1.907-2.185A48.507 48.507 0 0012 2.25z',
+  script: 'M7.5 8.25h9m-9 3H12m-9.75 1.51c0 1.6 1.123 2.994 2.707 3.227 1.129.166 2.27.293 3.423.379.35.026.67.21.865.501L12 21l2.755-4.133a1.14 1.14 0 01.865-.501 48.172 48.172 0 003.423-.379c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0012 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018z',
+  users: 'M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z',
+  plus: 'M12 4.5v15m7.5-7.5h-15',
+  copy: 'M15.666 3.888A2.25 2.25 0 0013.5 2.25h-3c-1.03 0-1.9.693-2.166 1.638m7.332 0c.055.194.084.4.084.612v0a.75.75 0 01-.75.75H9a.75.75 0 01-.75-.75v0c0-.212.03-.418.084-.612m7.332 0c.646.049 1.288.11 1.927.184 1.1.128 1.907 1.077 1.907 2.185V19.5a2.25 2.25 0 01-2.25 2.25H6.75A2.25 2.25 0 014.5 19.5V6.257c0-1.108.806-2.057 1.907-2.185a48.208 48.208 0 011.927-.184',
+  search: 'M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z',
+  x: 'M6 18L18 6M6 6l12 12',
+  megaphone: 'M10.34 15.84c-.688-.06-1.386-.09-2.09-.09H7.5a4.5 4.5 0 110-9h.75c.704 0 1.402-.03 2.09-.09m0 9.18c.253.962.584 1.892.985 2.783.247.55.06 1.21-.463 1.511l-.657.38c-.551.318-1.26.117-1.527-.461a20.845 20.845 0 01-1.44-4.282m3.102.069a18.03 18.03 0 01-.59-4.59c0-1.586.205-3.124.59-4.59m0 9.18a23.848 23.848 0 018.835 2.535M10.34 6.66a23.847 23.847 0 008.835-2.535m0 0A23.74 23.74 0 0018.795 3m.38 1.125a23.91 23.91 0 011.014 5.395m-1.014 8.855c-.118.38-.245.754-.38 1.125m.38-1.125a23.91 23.91 0 001.014-5.395m0-3.46c.495.413.811 1.035.811 1.73 0 .695-.316 1.317-.811 1.73m0-3.46a24.347 24.347 0 010 3.46',
+  pin: 'M15 10.5a3 3 0 11-6 0 3 3 0 016 0z M19.5 10.5c0 7.142-7.5 11.25-7.5 11.25S4.5 17.642 4.5 10.5a7.5 7.5 0 1115 0z',
+  calendar: 'M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5',
+  send: 'M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5',
+  trophy: 'M16.5 18.75h-9m9 0a3 3 0 013 3h-15a3 3 0 013-3m9 0v-3.375c0-.621-.503-1.125-1.125-1.125h-.871M7.5 18.75v-3.375c0-.621.504-1.125 1.125-1.125h.872m5.007 0H9.497m5.007 0a7.454 7.454 0 01-.982-3.172M9.497 14.25a7.454 7.454 0 00.981-3.172M5.25 4.236c-.982.143-1.954.317-2.916.52A6.003 6.003 0 007.73 9.728M5.25 4.236V4.5c0 2.108.966 3.99 2.48 5.228M5.25 4.236V2.721C7.456 2.41 9.71 2.25 12 2.25c2.291 0 4.545.16 6.75.47v1.516M7.73 9.728a6.726 6.726 0 002.748 1.35m8.272-6.842V4.5c0 2.108-.966 3.99-2.48 5.228m2.48-5.492a46.32 46.32 0 012.916.52 6.003 6.003 0 01-5.395 4.972m0 0a6.726 6.726 0 01-2.749 1.35m0 0a6.772 6.772 0 01-3.044 0',
+  pencil: 'M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125',
+  phone: 'M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z',
+  check: 'M4.5 12.75l6 6 9-13.5',
+  chat: 'M20.25 8.511c.884.284 1.5 1.128 1.5 2.097v4.286c0 1.136-.847 2.1-1.98 2.193-.34.027-.68.052-1.02.072v3.091l-3-3c-1.354 0-2.694-.055-4.02-.163a2.115 2.115 0 01-.825-.242m9.345-8.334a2.126 2.126 0 00-.476-.095 48.64 48.64 0 00-8.048 0c-1.131.094-1.976 1.057-1.976 2.192v4.286c0 .837.46 1.58 1.155 1.951m9.345-8.334V6.637c0-1.621-1.152-3.026-2.76-3.235A48.455 48.455 0 0011.25 3c-2.115 0-4.198.137-6.24.402-1.608.209-2.76 1.614-2.76 3.235v6.226c0 1.621 1.152 3.026 2.76 3.235.577.075 1.157.14 1.74.194V21l4.155-4.155',
+  refresh: 'M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99',
+  logout: 'M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9',
+  link: 'M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m13.35-.622l1.757-1.757a4.5 4.5 0 00-6.364-6.364l-4.5 4.5a4.5 4.5 0 001.242 7.244',
+  download: 'M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3',
+  swap: 'M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5',
+  archive: 'M20.25 7.5l-.625 10.632a2.25 2.25 0 01-2.247 2.118H6.622a2.25 2.25 0 01-2.247-2.118L3.75 7.5m6 4.125l2.25 2.25m0 0l2.25 2.25M12 13.875l2.25-2.25M12 13.875l-2.25 2.25M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125z'
+};
+function icon(name, cls = 'w-5 h-5') {
+  return `<svg class="${cls}" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="${ICONS[name] || ''}"/></svg>`;
+}
+
+/* ============================== PWA SETUP ================================ */
+
+const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#059669"/><stop offset="1" stop-color="#064e3b"/></linearGradient>
+<linearGradient id="au" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3dc9b"/><stop offset="1" stop-color="#c39a2c"/></linearGradient>
+</defs>
+<rect width="512" height="512" rx="112" fill="url(#bg)"/>
+<path fill="url(#au)" fill-rule="evenodd" d="M256 92 L420 412 H338 L306 344 H206 L174 412 H92 Z M256 236 L284 298 H228 Z"/>
+<rect x="150" y="430" width="212" height="14" rx="7" fill="#d4a83f" opacity=".85"/>
+</svg>`;
+const ICON_URL = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(ICON_SVG);
+let deferredInstallPrompt = null;
+
+function rasterizeIcon(size, padded) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = size; c.height = size;
+      const ctx = c.getContext('2d');
+      if (padded) {
+        ctx.fillStyle = '#064e3b';
+        ctx.fillRect(0, 0, size, size);
+        const inset = size * 0.1;
+        ctx.drawImage(img, inset, inset, size - inset * 2, size - inset * 2);
+      } else {
+        ctx.drawImage(img, 0, 0, size, size);
+      }
+      try { resolve(c.toDataURL('image/png')); } catch (e) { resolve(''); }
+    };
+    img.onerror = () => resolve('');
+    img.src = ICON_URL;
+  });
+}
+
+async function setupPWA() {
+  $('#faviconLink').href = ICON_URL;
+  const base = location.href.split('#')[0].split('?')[0];
+  const scope = base.replace(/[^/]*$/, '');
+  const [png180, png192, png512, mask512] = await Promise.all([
+    rasterizeIcon(180, false), rasterizeIcon(192, false), rasterizeIcon(512, false), rasterizeIcon(512, true)
+  ]);
+  if (png180) $('#appleIconLink').href = png180;
+  const icons = [{ src: ICON_URL, sizes: 'any', type: 'image/svg+xml', purpose: 'any' }];
+  if (png192) icons.push({ src: png192, sizes: '192x192', type: 'image/png', purpose: 'any' });
+  if (png512) icons.push({ src: png512, sizes: '512x512', type: 'image/png', purpose: 'any' });
+  if (mask512) icons.push({ src: mask512, sizes: '512x512', type: 'image/png', purpose: 'maskable' });
+  const manifest = {
+    name: 'Ahente - Real Estate Team Workspace',
+    short_name: 'Ahente',
+    description: 'Real Estate Team Workspace for Philippine agents and team leaders.',
+    id: scope,
+    start_url: base,
+    scope: scope,
+    display: 'standalone',
+    orientation: 'portrait',
+    background_color: '#f1f5f9',
+    theme_color: '#064e3b',
+    lang: 'en-PH',
+    categories: ['business', 'productivity'],
+    icons: icons
+  };
+  const blob = new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' });
+  $('#manifestLink').href = URL.createObjectURL(blob);
+}
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+});
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  toast('Ahente is installed on your home screen.');
+});
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+/* ============================== SEED DATA ================================ */
+
+function buildSeed() {
+  const ago = (h) => new Date(Date.now() - h * 3600000).toISOString();
+  const users = [
+    { id: 'U-001', name: 'Carmela Reyes', email: 'carmela@ahente.demo', agentCode: 'TL-001', pin: '1234', role: 'Team Leader', phone: '0917 111 2233', active: true, createdAt: ago(720) },
+    { id: 'U-002', name: 'Paolo Santos', email: 'paolo@ahente.demo', agentCode: 'AG-101', pin: '1111', role: 'Agent', phone: '0918 222 3344', active: true, createdAt: ago(700) },
+    { id: 'U-003', name: 'Jenny Dela Cruz', email: 'jenny@ahente.demo', agentCode: 'AG-102', pin: '2222', role: 'Agent', phone: '0919 333 4455', active: true, createdAt: ago(690) },
+    { id: 'U-004', name: 'Mark Villanueva', email: 'mark@ahente.demo', agentCode: 'AG-103', pin: '3333', role: 'Agent', phone: '0920 444 5566', active: true, createdAt: ago(680) },
+    { id: 'U-005', name: 'Liza Mendoza', email: 'liza@ahente.demo', agentCode: 'AG-104', pin: '4444', role: 'Agent', phone: '0921 555 6677', active: true, createdAt: ago(670) }
+  ];
+  const properties = [
+    { id: 'P-001', projectName: 'Verdana Heights Trece', developer: 'Sampaguita Land Inc.', location: 'Trece Martires, Cavite', propertyType: 'House and Lot', tcp: 2850000, reservationFee: 20000, dpPercent: 10, dpMonths: 24, highlights: '2-storey townhouse, 3 bedrooms | Near CALAX exit | Gated with clubhouse and pool | Pag-IBIG accredited', status: 'Selling Fast', updatedBy: 'Carmela Reyes', updatedAt: ago(48) },
+    { id: 'P-002', projectName: 'Lakeview Residences Sta. Rosa', developer: 'Narra Prime Developers', location: 'Sta. Rosa, Laguna', propertyType: 'House and Lot', tcp: 4200000, reservationFee: 30000, dpPercent: 15, dpMonths: 36, highlights: 'Single attached, 3BR and 2 toilet and bath | 5 minutes to Nuvali | Flood-free elevated area | Bank and Pag-IBIG financing', status: 'Available', updatedBy: 'Carmela Reyes', updatedAt: ago(96) },
+    { id: 'P-003', projectName: 'The Molave Tower Pasig', developer: 'Kalayaan Urban Corp.', location: 'Pasig City, Metro Manila', propertyType: 'Condo', tcp: 5600000, reservationFee: 50000, dpPercent: 20, dpMonths: 48, highlights: '1BR 28 sqm with balcony | Walking distance to Ortigas CBD | Rent-ready for investors | Lap pool and co-working lounge', status: 'Available', updatedBy: 'Carmela Reyes', updatedAt: ago(120) },
+    { id: 'P-004', projectName: 'Haciendas de Lipa', developer: 'Batangas Verde Realty', location: 'Lipa City, Batangas', propertyType: 'Lot Only', tcp: 1200000, reservationFee: 10000, dpPercent: 20, dpMonths: 36, highlights: '150 sqm residential lot | Cool climate, near the city proper | Build anytime, no construction deadline | In-house financing available', status: 'Available', updatedBy: 'Carmela Reyes', updatedAt: ago(150) },
+    { id: 'P-005', projectName: 'Mactan Breeze Residences', developer: 'Visayan Coast Properties', location: 'Lapu-Lapu City, Cebu', propertyType: 'Condo', tcp: 3950000, reservationFee: 25000, dpPercent: 15, dpMonths: 36, highlights: 'Studio unit near Mactan airport | Beach club access | Good for short-term rental | Turnover in 2028', status: 'Available', updatedBy: 'Carmela Reyes', updatedAt: ago(200) },
+    { id: 'P-006', projectName: 'Durian Grove Estates', developer: 'Mindanao Homes Corp.', location: 'Davao City, Davao del Sur', propertyType: 'House and Lot', tcp: 3100000, reservationFee: 20000, dpPercent: 10, dpMonths: 24, highlights: 'Bungalow, 2BR with carport | Near main highway | Ready for occupancy units | Pag-IBIG accredited', status: 'Available', updatedBy: 'Carmela Reyes', updatedAt: ago(220) },
+    { id: 'P-007', projectName: 'Amaya Lots General Trias', developer: 'Sampaguita Land Inc.', location: 'General Trias, Cavite', propertyType: 'Lot Only', tcp: 980000, reservationFee: 5000, dpPercent: 10, dpMonths: 24, highlights: '100 sqm lot in a gated subdivision | Near malls and schools | Zero interest downpayment | Build your dream home later', status: 'Selling Fast', updatedBy: 'Carmela Reyes', updatedAt: ago(30) }
+  ];
+  const propName = Object.fromEntries(properties.map((p) => [p.id, p.projectName]));
+  const userName = Object.fromEntries(users.map((u) => [u.id, u.name]));
+  const lead = (id, clientName, contact, propertyId, financing, status, tripOffset, agentId, notes, hoursAgo) => ({
+    id, clientName, contact, propertyId, projectName: propName[propertyId], financing, status,
+    trippingDate: tripOffset === null ? '' : isoDay(tripOffset), agentId, agentName: userName[agentId],
+    notes, createdAt: ago(hoursAgo + 48), updatedAt: ago(hoursAgo)
+  });
+  const leads = [
+    lead('L-001', 'Ramon and Lea Bautista', '0918 234 5678', 'P-001', 'Pag-IBIG', 'Tripping Scheduled', 2, 'U-002', 'Family of 4, both employed. Wants 3BR.', 5),
+    lead('L-002', 'Grace Tan (OFW Dubai)', 'Messenger: Grace Tan', 'P-003', 'Bank', 'Qualified', null, 'U-002', 'Investor. Wants a rent-ready unit.', 12),
+    lead('L-003', 'Arnel Cruz', '0927 555 1212', 'P-002', 'Bank', 'Reserved', -5, 'U-003', 'Reserved. Waiting for COE and ITR.', 20),
+    lead('L-004', 'Maricel Ocampo', 'Viber: 0915 888 4400', 'P-004', 'Cash', 'Closed', -14, 'U-003', 'Paid in full. Deed of sale in process.', 60),
+    lead('L-005', 'Joseph Lim', 'Messenger: Joseph Lim', 'P-005', 'Bank', 'New Inquiry', null, 'U-004', 'Asked about Airbnb rules.', 3),
+    lead('L-006', 'Rowena Garcia', '0939 777 2020', 'P-006', 'Pag-IBIG', 'Tripping Scheduled', 4, 'U-004', 'First-time buyer. Needs Pag-IBIG membership check.', 8),
+    lead('L-007', 'Dennis Aquino', '0917 300 4545', 'P-007', 'Pag-IBIG', 'Closed', -20, 'U-002', 'Closed. Loan approved.', 90),
+    lead('L-008', 'Fe Navarro (OFW Riyadh)', 'Messenger: Fe Navarro', 'P-001', 'Pag-IBIG', 'New Inquiry', null, 'U-005', 'Sister in Cavite can do the tripping.', 2),
+    lead('L-009', 'Kevin and Aira Soriano', '0920 123 9876', 'P-002', 'Pag-IBIG', 'Tripping Scheduled', 1, 'U-003', 'Newlyweds. Budget around 25K a month.', 6),
+    lead('L-010', 'Teresa Manalo', '0916 450 7788', 'P-007', 'Cash', 'Reserved', -3, 'U-005', 'Reserved a corner lot. Spot cash next month.', 30)
+  ];
+  const chat = (id, leadId, userId, message, hoursAgo) => {
+    const u = users.find((x) => x.id === userId);
+    return { id, leadId, userId, userName: u.name, role: u.role, message, createdAt: ago(hoursAgo) };
+  };
+  const chats = [
+    chat('C-001', 'L-001', 'U-002', 'Confirmed na po si Sir Ramon for tripping. 9AM pick-up, sasakay sila sa shuttle.', 6),
+    chat('C-002', 'L-001', 'U-001', 'Nice! Paki-remind sila na dalhin ang 2 valid IDs at latest payslip para ma-pre-qualify sa Pag-IBIG.', 5),
+    chat('C-003', 'L-002', 'U-001', 'Paolo, OFW ito. I-send mo ang OFW investor script at itanong kung may SPA siya dito sa Pinas.', 14),
+    chat('C-004', 'L-002', 'U-002', 'Noted po TL. Na-send ko na. Nagtanong siya kung pwede ang 5 years to pay sa bank.', 12),
+    chat('C-005', 'L-003', 'U-003', 'Nag-reserve na po si Sir Arnel. Hinihintay na lang ang COE at ITR.', 22),
+    chat('C-006', 'L-003', 'U-001', 'Good job Jenny! I-follow up natin ang bank pre-approval within the week.', 20),
+    chat('C-007', 'L-006', 'U-004', "TL, wala pang Pag-IBIG MID number si Ma'am Rowena. Pwede bang sabay na sa tripping ang registration?", 9),
+    chat('C-008', 'L-006', 'U-001', 'Pwede. Dalhin lang niya ang valid ID. Tutulungan siya ng admin sa site.', 8)
+  ];
+  const announcements = [
+    { id: 'A-001', title: 'Price increase next month', message: 'Mag-iincrease ng 5 percent ang TCP ng Verdana Heights Trece simula next month. I-close natin ang mga qualified clients ngayong linggo para makuha pa nila ang lumang presyo.', priority: 'Urgent', postedById: 'U-001', postedBy: 'Carmela Reyes', active: true, createdAt: ago(4) },
+    { id: 'A-002', title: 'Weekend tripping promo', message: 'Libreng shuttle at lunch para sa lahat ng tripping this Saturday and Sunday. Pick-up 8AM. I-book na ang clients ninyo sa Leads tab.', priority: 'Normal', postedById: 'U-001', postedBy: 'Carmela Reyes', active: true, createdAt: ago(26) },
+    { id: 'A-003', title: 'New open blocks sa Amaya Lots', message: 'Bukas na ang Block 12 at Block 14. May corner lots pa. First come, first served sa reservation.', priority: 'Normal', postedById: 'U-001', postedBy: 'Carmela Reyes', active: true, createdAt: ago(50) }
+  ];
+  return { users, properties, leads, chats, announcements, sessions: {} };
+}
+
+/* ====================== LOCAL BACKEND (no Sheet yet) ===================== */
+/* Mirrors Code.gs exactly, so the app behaves the same in both modes.      */
+
+const LocalBackend = {
+  load() {
+    try {
+      const raw = localStorage.getItem(CONFIG.STORAGE_KEY);
+      if (raw) {
+        const db = JSON.parse(raw);
+        if (db && Array.isArray(db.users)) { db.sessions = db.sessions || {}; return db; }
+      }
+    } catch (e) { /* corrupted storage: rebuild */ }
+    const db = buildSeed();
+    this.save(db);
+    return db;
+  },
+  save(db) {
+    localStorage.setItem(CONFIG.STORAGE_KEY, JSON.stringify(db));
+  },
+  reset() {
+    localStorage.removeItem(CONFIG.STORAGE_KEY);
+  },
+  publicUser(u) {
+    return { id: u.id, name: u.name, email: u.email, agentCode: u.agentCode, role: u.role, phone: u.phone };
+  },
+  isLeader(u) { return u && u.role === 'Team Leader'; },
+  requireLeader(u) { if (!this.isLeader(u)) throw new Error('Only Team Leaders can do this.'); },
+  clean(v, max = 500) { return String(v === null || v === undefined ? '' : v).trim().slice(0, max); },
+
+  handle(action, payload, token) {
+    const db = this.load();
+    try {
+      if (action === 'ping') return { ok: true, app: 'Ahente', mode: 'local', time: nowIso() };
+      if (action === 'login') return this.login(db, payload || {});
+      const userId = db.sessions[token];
+      const user = db.users.find((u) => u.id === userId && u.active);
+      if (!user) return { ok: false, code: 'AUTH', error: 'Session expired. Please log in again.' };
+      let res;
+      switch (action) {
+        case 'bootstrap':
+          res = { ok: true, data: this.bootstrap(db, user) };
+          break;
+        case 'logout':
+          delete db.sessions[token];
+          res = { ok: true };
+          break;
+        case 'getChats':
+          res = { ok: true, data: { chats: this.chatsForLead(db, user, payload.leadId) } };
+          break;
+        case 'saveProperty':
+          this.requireLeader(user);
+          res = { ok: true, saved: this.saveProperty(db, payload, user) };
+          res.data = this.bootstrap(db, user);
+          break;
+        case 'postAnnouncement':
+          this.requireLeader(user);
+          res = { ok: true, saved: this.postAnnouncement(db, payload, user) };
+          res.data = this.bootstrap(db, user);
+          break;
+        case 'archiveAnnouncement':
+          this.requireLeader(user);
+          res = { ok: true, saved: this.archiveAnnouncement(db, payload) };
+          res.data = this.bootstrap(db, user);
+          break;
+        case 'saveLead':
+          res = { ok: true, saved: this.saveLead(db, payload, user) };
+          res.data = this.bootstrap(db, user);
+          break;
+        case 'postChat': {
+          const saved = this.postChat(db, payload, user);
+          res = { ok: true, saved, data: { chats: this.chatsForLead(db, user, saved.leadId) } };
+          break;
+        }
+        default:
+          return { ok: false, error: 'Unknown action: ' + action };
+      }
+      this.save(db);
+      return res;
+    } catch (err) {
+      return { ok: false, error: err.message || String(err) };
+    }
+  },
+
+  login(db, p) {
+    const id = String(p.login || '').trim().toLowerCase();
+    const pin = String(p.pin || '').trim();
+    if (!id || !pin) return { ok: false, error: 'Please enter your Email or Agent Code and PIN.' };
+    const user = db.users.find((u) => u.active &&
+      (String(u.email).toLowerCase() === id || String(u.agentCode).toLowerCase() === id) && String(u.pin) === pin);
+    if (!user) return { ok: false, error: 'Wrong Email/Agent Code or PIN.' };
+    const token = uid('T') + uid('X');
+    db.sessions[token] = user.id;
+    this.save(db);
+    return { ok: true, token, user: this.publicUser(user) };
+  },
+
+  bootstrap(db, user) {
+    const leader = this.isLeader(user);
+    const leads = db.leads.filter((l) => leader || l.agentId === user.id)
+      .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+    const ids = new Set(leads.map((l) => l.id));
+    const chats = db.chats.filter((c) => ids.has(c.leadId))
+      .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+    const announcements = db.announcements.filter((a) => a.active).sort((a, b) => {
+      if (a.priority !== b.priority) return a.priority === 'Urgent' ? -1 : 1;
+      return String(b.createdAt).localeCompare(String(a.createdAt));
+    });
+    const properties = db.properties.slice().sort((a, b) => String(a.projectName).localeCompare(String(b.projectName)));
+    const agents = db.users.filter((u) => u.active).map((u) => this.publicUser(u))
+      .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    return {
+      user: this.publicUser(user), properties, leads, chats, announcements, agents,
+      leaderboard: this.leaderboard(db), serverTime: nowIso(), mode: 'local'
+    };
+  },
+
+  leaderboard(db) {
+    return db.users.filter((u) => u.active && (u.role === 'Agent' || db.leads.some((l) => l.agentId === u.id)))
+      .map((u) => {
+        const mine = db.leads.filter((l) => l.agentId === u.id);
+        return {
+          id: u.id, name: u.name, role: u.role, leads: mine.length,
+          trippings: mine.filter((l) => l.trippingDate && BOOKED_STATUSES.includes(l.status)).length,
+          reserved: mine.filter((l) => l.status === 'Reserved').length,
+          closed: mine.filter((l) => l.status === 'Closed').length
+        };
+      })
+      .sort((a, b) => (b.closed - a.closed) || (b.trippings - a.trippings) || (b.reserved - a.reserved) || a.name.localeCompare(b.name));
+  },
+
+  chatsForLead(db, user, leadId) {
+    const lead = db.leads.find((l) => l.id === leadId);
+    if (!lead) throw new Error('Lead not found.');
+    if (!this.isLeader(user) && lead.agentId !== user.id) throw new Error('You can only open your own deals.');
+    return db.chats.filter((c) => c.leadId === leadId).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+  },
+
+  saveProperty(db, p, user) {
+    const name = this.clean(p.projectName, 120);
+    if (!name) throw new Error('Project name is required.');
+    const existing = p.id ? db.properties.find((x) => x.id === p.id) : null;
+    if (p.id && !existing) throw new Error('Property not found.');
+    const tcp = num(p.tcp);
+    if (tcp <= 0) throw new Error('Total Contract Price must be more than zero.');
+    const rec = {
+      id: existing ? existing.id : uid('P'),
+      projectName: name,
+      developer: this.clean(p.developer, 120),
+      location: this.clean(p.location, 120),
+      propertyType: PROPERTY_TYPES.includes(p.propertyType) ? p.propertyType : 'House and Lot',
+      tcp,
+      reservationFee: Math.max(num(p.reservationFee), 0),
+      dpPercent: Math.min(Math.max(num(p.dpPercent), 0), 100),
+      dpMonths: Math.max(Math.round(num(p.dpMonths)), 0),
+      highlights: this.clean(p.highlights, 1500),
+      status: PROPERTY_STATUSES.includes(p.status) ? p.status : 'Available',
+      updatedBy: user.name,
+      updatedAt: nowIso()
+    };
+    if (existing) Object.assign(existing, rec); else db.properties.push(rec);
+    return rec;
+  },
+
+  postAnnouncement(db, p, user) {
+    const title = this.clean(p.title, 120);
+    const message = this.clean(p.message, 1500);
+    if (!title || !message) throw new Error('Title and message are required.');
+    const rec = {
+      id: uid('A'), title, message, priority: PRIORITIES.includes(p.priority) ? p.priority : 'Normal',
+      postedById: user.id, postedBy: user.name, active: true, createdAt: nowIso()
+    };
+    db.announcements.push(rec);
+    return rec;
+  },
+
+  archiveAnnouncement(db, p) {
+    const ann = db.announcements.find((a) => a.id === p.id);
+    if (!ann) throw new Error('Announcement not found.');
+    ann.active = false;
+    return ann;
+  },
+
+  saveLead(db, p, user) {
+    const leader = this.isLeader(user);
+    const clientName = this.clean(p.clientName, 120);
+    if (!clientName) throw new Error('Client name is required.');
+    const lead = p.id ? db.leads.find((l) => l.id === p.id) : null;
+    if (p.id && !lead) throw new Error('Lead not found.');
+    if (lead && !leader && lead.agentId !== user.id) throw new Error('You can only update your own leads.');
+    let agentId = user.id;
+    if (leader) agentId = p.agentId || (lead ? lead.agentId : user.id);
+    else if (lead) agentId = lead.agentId;
+    const agent = db.users.find((u) => u.id === agentId && u.active);
+    if (!agent) throw new Error('Assigned agent not found.');
+    const prop = db.properties.find((x) => x.id === p.propertyId);
+    const status = LEAD_STATUSES.includes(p.status) ? p.status : 'New Inquiry';
+    const trip = /^\d{4}-\d{2}-\d{2}$/.test(String(p.trippingDate || '').slice(0, 10)) ? String(p.trippingDate).slice(0, 10) : '';
+    const now = nowIso();
+    const oldStatus = lead ? lead.status : null;
+    const oldAgent = lead ? lead.agentId : null;
+    const rec = {
+      id: lead ? lead.id : uid('L'),
+      clientName,
+      contact: this.clean(p.contact, 120),
+      propertyId: prop ? prop.id : '',
+      projectName: prop ? prop.projectName : (this.clean(p.projectName, 120) || 'Undecided'),
+      financing: FINANCING_TYPES.includes(p.financing) ? p.financing : 'Pag-IBIG',
+      status,
+      trippingDate: trip,
+      agentId: agent.id,
+      agentName: agent.name,
+      notes: this.clean(p.notes, 1500),
+      createdAt: lead ? lead.createdAt : now,
+      updatedAt: now
+    };
+    if (lead) Object.assign(lead, rec); else db.leads.push(rec);
+    if (!lead) {
+      this.systemChat(db, rec.id, user.name + ' added this lead. Assigned to ' + agent.name + '.');
+    } else {
+      if (oldStatus !== status) this.systemChat(db, rec.id, user.name + ' moved this deal to ' + status + '.');
+      if (oldAgent !== agent.id) this.systemChat(db, rec.id, user.name + ' assigned this deal to ' + agent.name + '.');
+    }
+    return rec;
+  },
+
+  postChat(db, p, user) {
+    const lead = db.leads.find((l) => l.id === p.leadId);
+    if (!lead) throw new Error('Lead not found.');
+    if (!this.isLeader(user) && lead.agentId !== user.id) throw new Error('You can only comment on your own deals.');
+    const message = this.clean(p.message, 1000);
+    if (!message) throw new Error('Message is empty.');
+    const rec = { id: uid('C'), leadId: lead.id, userId: user.id, userName: user.name, role: user.role, message, createdAt: nowIso() };
+    db.chats.push(rec);
+    return rec;
+  },
+
+  systemChat(db, leadId, message) {
+    const rec = { id: uid('C'), leadId, userId: 'SYSTEM', userName: 'Ahente', role: 'System', message, createdAt: nowIso() };
+    db.chats.push(rec);
+    return rec;
+  }
+};
+
+/* ============================== API LAYER ================================ */
+
+function apiUrl() {
+  return String(localStorage.getItem(CONFIG.API_URL_KEY) || CONFIG.API_URL || '').trim();
+}
+function apiMode() {
+  return apiUrl() ? 'sheets' : 'local';
+}
+
+const Api = {
+  async raw(action, payload = {}, token = '', urlOverride) {
+    const url = urlOverride !== undefined ? urlOverride : apiUrl();
+    if (!url) {
+      await new Promise((r) => setTimeout(r, 120));
+      return LocalBackend.handle(action, payload, token);
+    }
+    let response;
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action, payload, token }),
+        redirect: 'follow'
+      });
+    } catch (e) {
+      throw new Error('Cannot reach the Google Sheet. Check your internet or the Web App URL.');
+    }
+    if (!response.ok) throw new Error('Server error (' + response.status + '). Check your Apps Script deployment.');
+    const text = await response.text();
+    try {
+      return JSON.parse(text);
+    } catch (e) {
+      throw new Error('The Web App URL did not return JSON. Make sure access is set to "Anyone".');
+    }
+  },
+  async call(action, payload = {}) {
+    const res = await this.raw(action, payload, state.token || '');
+    if (!res || !res.ok) {
+      if (res && res.code === 'AUTH') {
+        clearSession();
+        state.user = null;
+        state.token = null;
+        closeModal();
+        render();
+      }
+      throw new Error((res && res.error) || 'Something went wrong. Please try again.');
+    }
+    return res;
+  }
+};
+
+/* ============================== STATE ==================================== */
+
+const state = {
+  user: null,
+  token: null,
+  tab: 'home',
+  data: { properties: [], leads: [], chats: [], announcements: [], agents: [], leaderboard: [] },
+  lbSort: 'closed',
+  showAllAnn: false,
+  proj: { search: '', chip: 'all' },
+  leadsView: { status: 'All', search: '', agent: 'All' },
+  calc: { propertyId: '', tcp: 2500000, rf: 20000, dpPercent: 10, dpMonths: 24, pagibigRate: CONFIG.PAGIBIG_RATE, bankRate: CONFIG.BANK_RATE },
+  script: { propertyId: '', template: 'family', clientName: '' },
+  dealId: null,
+  chatTimer: null
+};
+
+function isLeader() { return !!state.user && state.user.role === 'Team Leader'; }
+function propertyById(id) { return state.data.properties.find((p) => p.id === id); }
+function leadById(id) { return state.data.leads.find((l) => l.id === id); }
+function projectNameOf(lead) { const p = propertyById(lead.propertyId); return p ? p.projectName : (lead.projectName || 'Undecided'); }
+
+function saveSession() {
+  localStorage.setItem(CONFIG.SESSION_KEY, JSON.stringify({ token: state.token, user: state.user, mode: apiMode() }));
+}
+function loadSession() {
+  try {
+    const s = JSON.parse(localStorage.getItem(CONFIG.SESSION_KEY) || 'null');
+    if (s && s.token && s.user && s.mode === apiMode()) return s;
+  } catch (e) { /* ignore */ }
+  return null;
+}
+function clearSession() {
+  localStorage.removeItem(CONFIG.SESSION_KEY);
+}
+function applyData(d) {
+  if (!d) return;
+  state.data = {
+    properties: d.properties || [],
+    leads: d.leads || [],
+    chats: d.chats || [],
+    announcements: d.announcements || [],
+    agents: d.agents || [],
+    leaderboard: d.leaderboard || []
+  };
+  if (d.user) { state.user = d.user; saveSession(); }
+}
+
+/* ============================== UI HELPERS =============================== */
+
+function toast(msg, type = 'ok') {
+  const root = $('#toastRoot');
+  const el = document.createElement('div');
+  const color = type === 'error' ? 'bg-rose-600' : 'bg-slate-900';
+  el.className = `pointer-events-auto ${color} text-white text-sm font-medium px-4 py-3 rounded-2xl shadow-xl max-w-sm text-center fade-in`;
+  el.textContent = msg;
+  root.innerHTML = '';
+  root.appendChild(el);
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => { el.remove(); }, type === 'error' ? 4200 : 2600);
+}
+
+function showLoading(text = 'Loading...') {
+  $('#loadingRoot').innerHTML = `
+    <div class="fixed inset-0 z-[80] bg-white/70 backdrop-blur-sm flex flex-col items-center justify-center gap-3 fade-in">
+      <div class="spinner"></div>
+      <div class="text-sm font-semibold text-emerald-900">${esc(text)}</div>
+    </div>`;
+}
+function hideLoading() { $('#loadingRoot').innerHTML = ''; }
+
+function openModal(html, opts = {}) {
+  const full = opts.full ? 'h-[94vh] sm:h-[88vh]' : 'max-h-[92vh]';
+  $('#modalRoot').innerHTML = `
+    <div data-backdrop class="fixed inset-0 z-50 bg-slate-900/50 flex items-end sm:items-center justify-center fade-in">
+      <div class="sheet-in bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl ${full} flex flex-col overflow-hidden safe-bottom">
+        ${html}
+      </div>
+    </div>`;
+  document.body.style.overflow = 'hidden';
+}
+function closeModal() {
+  $('#modalRoot').innerHTML = '';
+  document.body.style.overflow = '';
+  state.dealId = null;
+  if (state.chatTimer) { clearInterval(state.chatTimer); state.chatTimer = null; }
+}
+function modalHeader(title, subtitle = '') {
+  return `
+    <div class="flex items-center gap-3 px-5 pt-4 pb-3 border-b border-slate-100">
+      <div class="flex-1 min-w-0">
+        <h3 class="font-bold text-lg text-slate-900 truncate">${esc(title)}</h3>
+        ${subtitle ? `<p class="text-xs text-slate-500 truncate">${esc(subtitle)}</p>` : ''}
+      </div>
+      <button type="button" data-action="closeModal" class="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center text-slate-600 active:scale-95" aria-label="Close">${icon('x')}</button>
+    </div>`;
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (e) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '0';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+}
+
+async function mutate(action, payload, okMsg, loadingText = 'Saving...') {
+  showLoading(loadingText);
+  try {
+    const res = await Api.call(action, payload);
+    if (res.data && res.data.properties) applyData(res.data);
+    hideLoading();
+    if (okMsg) toast(okMsg);
+    return res;
+  } catch (err) {
+    hideLoading();
+    toast(err.message, 'error');
+    return null;
+  }
+}
+
+function formData(form) {
+  const o = {};
+  new FormData(form).forEach((v, k) => { o[k] = typeof v === 'string' ? v.trim() : v; });
+  return o;
+}
+
+/* ============================== CALCULATIONS ============================= */
+
+function amortization(principal, ratePct, years) {
+  const P = num(principal);
+  const n = Math.round(num(years) * 12);
+  if (P <= 0 || n <= 0) return 0;
+  const r = num(ratePct) / 100 / 12;
+  if (r === 0) return P / n;
+  return (P * r) / (1 - Math.pow(1 + r, -n));
+}
+
+function computeLoan(input) {
+  const tcp = Math.max(num(input.tcp), 0);
+  const rf = Math.max(num(input.rf), 0);
+  const dpPercent = Math.min(Math.max(num(input.dpPercent), 0), 100);
+  const dpMonths = Math.max(Math.round(num(input.dpMonths)), 0);
+  const pagibigRate = num(input.pagibigRate);
+  const bankRate = num(input.bankRate);
+  const downpayment = tcp * dpPercent / 100;
+  const netDownpayment = Math.max(downpayment - rf, 0);
+  const monthlyEquity = dpMonths > 0 ? netDownpayment / dpMonths : netDownpayment;
+  const loanable = Math.max(tcp - downpayment, 0);
+  const row = (rate) => (years) => {
+    const monthly = amortization(loanable, rate, years);
+    return { years, monthly, income: monthly / CONFIG.INCOME_RULE };
+  };
+  return {
+    tcp, rf, dpPercent, dpMonths, pagibigRate, bankRate, downpayment, netDownpayment, monthlyEquity, loanable,
+    pagibig: CONFIG.PAGIBIG_TERMS.map(row(pagibigRate)),
+    bank: CONFIG.BANK_TERMS.map(row(bankRate)),
+    overPagibigCap: loanable > CONFIG.PAGIBIG_MAX_LOAN
+  };
+}
+
+function propertyLoan(p) {
+  return computeLoan({ tcp: p.tcp, rf: p.reservationFee, dpPercent: p.dpPercent, dpMonths: p.dpMonths, pagibigRate: state.calc.pagibigRate, bankRate: state.calc.bankRate });
+}
+
+function computationText(c) {
+  const p = propertyById(state.calc.propertyId);
+  const lines = [];
+  lines.push('LOAN COMPUTATION');
+  if (p) {
+    lines.push('Project: ' + p.projectName);
+    if (p.location) lines.push('Location: ' + p.location);
+    lines.push('Type: ' + p.propertyType);
+  }
+  lines.push('');
+  lines.push('Total Contract Price: ' + plainPeso(c.tcp));
+  lines.push('Downpayment (' + c.dpPercent + ' percent): ' + plainPeso(c.downpayment));
+  lines.push('Less Reservation Fee: ' + plainPeso(c.rf));
+  lines.push('Net Downpayment: ' + plainPeso(c.netDownpayment));
+  lines.push('Monthly Equity: ' + plainPeso(c.monthlyEquity) + (c.dpMonths > 0 ? ' for ' + c.dpMonths + ' months' : ' one-time'));
+  lines.push('Loanable Amount (' + Math.round((100 - c.dpPercent) * 100) / 100 + ' percent): ' + plainPeso(c.loanable));
+  lines.push('');
+  lines.push('PAG-IBIG HOUSING LOAN at ' + c.pagibigRate + ' percent per year');
+  c.pagibig.forEach((r) => {
+    lines.push(r.years + ' years: ' + plainPeso(r.monthly) + ' per month');
+    lines.push('Required gross income: ' + plainPeso(r.income) + ' per month');
+  });
+  if (c.overPagibigCap) lines.push('Note: Pag-IBIG max loan is PHP 6,000,000. The excess needs bigger downpayment or bank financing.');
+  lines.push('');
+  lines.push('BANK FINANCING at ' + c.bankRate + ' percent per year');
+  c.bank.forEach((r) => {
+    lines.push(r.years + ' years: ' + plainPeso(r.monthly) + ' per month');
+    lines.push('Required gross income: ' + plainPeso(r.income) + ' per month');
+  });
+  lines.push('');
+  lines.push('Required income is based on the 30 percent rule (amortization should be at most 30 percent of gross monthly income).');
+  lines.push('This is an estimate only. Final amounts depend on Pag-IBIG or bank approval and current rates.');
+  if (state.user) {
+    lines.push('');
+    lines.push('Prepared by: ' + state.user.name + (state.user.phone ? ' (' + state.user.phone + ')' : ''));
+  }
+  return plainText(lines.join('\n'));
+}
+
+/* ============================== SCRIPT GENERATOR ========================= */
+
+function generateScript(templateId, p, clientNameRaw) {
+  if (!p) return '';
+  const c = propertyLoan(p);
+  const name = p.projectName;
+  const loc = p.location || 'a prime location';
+  const tcp = plainPesoWhole(p.tcp);
+  const rf = plainPesoWhole(p.reservationFee);
+  const equity = plainPesoWhole(c.monthlyEquity);
+  const months = p.dpMonths || 0;
+  const dp = p.dpPercent;
+  const type = p.propertyType;
+  const agent = state.user ? state.user.name : 'your agent';
+  const phone = state.user && state.user.phone ? state.user.phone : '';
+  const clientName = String(clientNameRaw || '').trim();
+  const hi = clientName ? 'Hi ' + clientName + '!' : 'Hi po!';
+  const client = clientName || 'po';
+  const hl = highlightsOf(p).slice(0, 4);
+  const bestPagibig = c.pagibig[c.pagibig.length - 1];
+  const amort = plainPesoWhole(bestPagibig ? bestPagibig.monthly : 0);
+  const termsLine = months > 0 ? dp + ' percent downpayment, payable in ' + months + ' months' : dp + ' percent downpayment';
+
+  const scripts = {
+    family: [
+      'Para sa mga magulang na pangarap bigyan ng sariling bahay ang pamilya.',
+      '',
+      'Ilang taon na ba tayong nangungupahan? Isipin mo kung ang renta na binabayaran mo buwan buwan ay napupunta na sa sarili ninyong bahay.',
+      '',
+      'Ipinapakilala ang ' + name + ' sa ' + loc + '.',
+      ...hl,
+      '',
+      type + ' na swak para sa lumalaking pamilya.',
+      'Total Contract Price: ' + tcp,
+      'Reservation Fee: ' + rf + ' lang',
+      'Downpayment: ' + termsLine,
+      'Monthly equity: nasa ' + equity + ' kada buwan',
+      '',
+      'Pwede sa Pag-IBIG at bank financing kaya hindi kailangan ng malaking cash agad.',
+      '',
+      'Gusto mo bang makita mismo ang bahay kasama ang pamilya? May libreng tripping kami tuwing weekend. Mag-message lang dito para ma-reserve ang slot ninyo.',
+      '',
+      agent,
+      'Property Specialist' + (phone ? ' | ' + phone : '')
+    ],
+    ofw: [
+      'Para sa ating mga OFW kabayan na nagsisikap abroad.',
+      '',
+      'Alam namin na bawat sentimo na pinapadala mo ay pinaghirapan mo. Kaya dapat ang ipon mo ay napupunta sa bagay na lalago ang halaga, hindi lang nauubos.',
+      '',
+      name + ' sa ' + loc,
+      type + ' na pwedeng tirahan ng pamilya mo habang nasa abroad ka, o paupahan para may passive income ka pag-uwi.',
+      ...hl,
+      '',
+      'Reservation Fee: ' + rf,
+      'Monthly equity: ' + equity + (months > 0 ? ' for ' + months + ' months' : ''),
+      'Total Contract Price: ' + tcp,
+      '',
+      'Kahit nasa abroad ka, kaya nating ayusin lahat online. May video call tripping, online reservation, at pwedeng mag-SPA ang pamilya mo dito para sa mga papeles.',
+      '',
+      'Mag-message ka lang at ise-send ko ang complete computation at available units. Libre ang consultation.',
+      '',
+      agent,
+      'Property Specialist' + (phone ? ' | ' + phone : '')
+    ],
+    reply: [
+      hi + ' Salamat po sa pag-message tungkol sa ' + name + '. Ako po si ' + agent + ', isa sa mga property specialist ng project.',
+      '',
+      'Para mabigyan ko po kayo ng tamang computation, pwede ko po bang malaman:',
+      '1. Para po ba ito sa sariling tirahan o investment?',
+      '2. Pag-IBIG, bank, o cash po ang balak ninyong financing?',
+      '3. Kailan po kayo free para sa tripping? Libre po ang site visit.',
+      '',
+      'Para may idea na rin po kayo:',
+      'Location: ' + loc,
+      'Total Contract Price: ' + tcp,
+      'Reservation Fee: ' + rf,
+      'Monthly Equity: nasa ' + equity + (months > 0 ? ' for ' + months + ' months' : ''),
+      '',
+      'Salamat po at hintayin ko po ang reply ninyo!'
+    ],
+    objection: [
+      'Naiintindihan ko po ' + client + ', malaking desisyon talaga ang pagbili ng property at tama lang na pag-isipan ninyo nang mabuti.',
+      '',
+      'Pero tingnan po natin ito nang ganito. Ang monthly equity ng ' + name + ' ay nasa ' + equity + (months > 0 ? ' lang sa loob ng ' + months + ' months' : '') + '. Kung ikukumpara po sa renta ngayon na halos ganyan din o mas mataas pa, ang pinagkaiba ay sa inyo na mapupunta ang property sa huli.',
+      '',
+      'Pagkatapos po ng equity, pwede itong i-Pag-IBIG hanggang 30 years para mas magaan, nasa ' + amort + ' kada buwan base sa estimate.',
+      '',
+      'Isa pa po, taon-taon tumataas ang presyo ng property sa ' + loc + '. Ang ' + tcp + ' ngayon ay malamang mas mataas na sa susunod na taon, kaya mas sulit kung ngayon kayo papasok.',
+      '',
+      'Kung gusto po ninyo, gagawan ko kayo ng computation na pasok sa budget ninyo. ' + rf + ' lang po ang kailangan para ma-reserve ang unit habang inaayos natin ang papeles.',
+      '',
+      'Magkano po ang comfortable na monthly budget ninyo para maihanap ko kayo ng best option?'
+    ],
+    followup: [
+      'DAY 1',
+      hi + ' Si ' + agent + ' po ito. Gusto ko lang i-share na may available pa pong units sa ' + name + '. Kung may tanong po kayo, nandito lang po ako. Walang pressure po.',
+      '',
+      'DAY 2',
+      hi + ' Baka po makatulong, ito po ang quick summary ng ' + name + ' sa ' + loc + ':',
+      'Total Contract Price: ' + tcp,
+      'Reservation Fee: ' + rf,
+      'Monthly Equity: ' + equity + (months > 0 ? ' for ' + months + ' months' : ''),
+      'Kung gusto po ninyo ng personalized computation, sabihin lang po ninyo ang budget ninyo at gagawan ko po kayo.',
+      '',
+      'DAY 3',
+      hi + ' Last follow up ko na po muna para hindi po ako makaabala. May tripping po kami this weekend at libre po ang shuttle. Kung gusto po ninyong makita ang actual na unit, i-reserve ko po ang slot ninyo. Kung hindi pa po ngayon ang tamang panahon, okay lang po. Nandito lang po ako kapag ready na kayo. Salamat po!'
+    ]
+  };
+  return plainText((scripts[templateId] || scripts.family).join('\n'));
+}
+
+/* ============================== VIEWS: LOGIN ============================= */
+
+function loginView() {
+  const mode = apiMode();
+  return `
+  <div class="min-h-screen bg-gradient-to-b from-emerald-900 via-emerald-800 to-slate-900 safe-top">
+    <div class="max-w-md mx-auto px-5 pb-10">
+      <div class="pt-4">
+        <p class="text-[11px] font-semibold uppercase tracking-wider text-emerald-200/80 text-center mb-2">1-Click Demo Mode</p>
+        <div class="bg-white/10 rounded-2xl p-1.5 flex gap-1.5 backdrop-blur">
+          <button type="button" data-action="demoLogin" data-role="leader" class="flex-1 rounded-xl bg-gold-400 text-emerald-950 font-bold text-sm py-3 active:scale-[.98] shadow">Team Leader View</button>
+          <button type="button" data-action="demoLogin" data-role="agent" class="flex-1 rounded-xl bg-white text-emerald-900 font-bold text-sm py-3 active:scale-[.98] shadow">Agent View</button>
+        </div>
+      </div>
+
+      <div class="text-center mt-10">
+        <img src="${ICON_URL}" alt="Ahente" class="w-20 h-20 rounded-[22px] shadow-xl mx-auto ring-4 ring-white/10">
+        <h1 class="text-4xl font-extrabold text-white mt-4 tracking-tight">Ahente</h1>
+        <p class="text-gold-200 font-medium mt-1">Real Estate Team Workspace</p>
+      </div>
+
+      <form data-submit="login" class="bg-white rounded-3xl p-6 mt-8 shadow-2xl space-y-4" autocomplete="on">
+        <div>
+          <label class="label" for="loginId">Email or Agent Code</label>
+          <input id="loginId" name="login" class="field" placeholder="e.g. AG-101 or name@email.com" autocomplete="username" autocapitalize="none" required>
+        </div>
+        <div>
+          <label class="label" for="loginPin">PIN</label>
+          <input id="loginPin" name="pin" type="password" inputmode="numeric" class="field tracking-[.4em]" placeholder="••••" autocomplete="current-password" maxlength="12" required>
+        </div>
+        <p id="loginError" class="hidden text-sm text-rose-600 font-medium"></p>
+        <button type="submit" class="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-2xl py-3.5 active:scale-[.99] shadow-lg shadow-emerald-900/20">Log In</button>
+        <div class="text-[11px] text-slate-500 leading-relaxed bg-slate-50 rounded-xl p-3">
+          Demo accounts: Team Leader <b>TL-001</b> PIN <b>1234</b>. Agents <b>AG-101</b> to <b>AG-104</b>, PIN <b>1111</b>, <b>2222</b>, <b>3333</b>, <b>4444</b>.
+        </div>
+      </form>
+
+      <div class="mt-6 flex flex-col items-center gap-3">
+        <span class="inline-flex items-center gap-2 text-xs font-semibold px-3 py-1.5 rounded-full ${mode === 'sheets' ? 'bg-emerald-400/20 text-emerald-100' : 'bg-gold-400/20 text-gold-100'}">
+          <span class="w-2 h-2 rounded-full ${mode === 'sheets' ? 'bg-emerald-300' : 'bg-gold-300'}"></span>
+          ${mode === 'sheets' ? 'Connected to Google Sheets' : 'Local Demo Mode (saved on this device)'}
+        </span>
+        <div class="flex gap-2">
+          <button type="button" data-action="openSettings" class="text-xs font-semibold text-white/90 bg-white/10 rounded-full px-4 py-2 inline-flex items-center gap-1.5">${icon('link', 'w-4 h-4')} Connect Google Sheet</button>
+          <button type="button" data-action="installApp" class="text-xs font-semibold text-white/90 bg-white/10 rounded-full px-4 py-2 inline-flex items-center gap-1.5">${icon('download', 'w-4 h-4')} Install App</button>
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+/* ============================== VIEWS: SHELL ============================= */
+
+const TABS = [
+  { id: 'home', label: 'Home', icon: 'home' },
+  { id: 'projects', label: 'Projects', icon: 'building' },
+  { id: 'compute', label: 'Compute', icon: 'calculator' },
+  { id: 'scripts', label: 'Scripts', icon: 'script' },
+  { id: 'leads', label: 'Leads', icon: 'users' }
+];
+
+function shellView() {
+  const u = state.user;
+  const mode = apiMode();
+  return `
+  <header class="sticky top-0 z-30 bg-emerald-900 text-white safe-top shadow-lg shadow-emerald-950/20">
+    <div class="max-w-2xl mx-auto px-4 h-14 flex items-center gap-3">
+      <img src="${ICON_URL}" alt="" class="w-9 h-9 rounded-xl">
+      <div class="flex-1 min-w-0">
+        <div class="font-extrabold leading-tight tracking-tight">Ahente</div>
+        <div class="text-[11px] text-emerald-200 truncate">Real Estate Team Workspace</div>
+      </div>
+      <span class="hidden min-[380px]:inline-flex text-[10px] font-bold uppercase tracking-wide px-2 py-1 rounded-full ${mode === 'sheets' ? 'bg-emerald-700 text-emerald-100' : 'bg-gold-500/30 text-gold-100'}">${mode === 'sheets' ? 'Sheets' : 'Local'}</span>
+      <button type="button" data-action="openMenu" class="flex items-center gap-2 bg-white/10 hover:bg-white/15 rounded-full pl-1 pr-3 py-1 active:scale-95" aria-label="Menu">
+        <span class="w-8 h-8 rounded-full bg-gold-400 text-emerald-950 text-xs font-extrabold flex items-center justify-center">${esc(initials(u.name))}</span>
+        <span class="text-xs font-semibold">${isLeader() ? 'Leader' : 'Agent'}</span>
+      </button>
+    </div>
+  </header>
+  <main id="main" class="max-w-2xl mx-auto pb-nav">${tabView()}</main>
+  <nav class="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 safe-bottom">
+    <div class="max-w-2xl mx-auto grid grid-cols-5">
+      ${TABS.map((t) => `
+        <button type="button" data-action="tab" data-tab="${t.id}" class="nav-btn flex flex-col items-center justify-center gap-0.5 py-2.5 min-h-[60px] ${state.tab === t.id ? 'text-emerald-700' : 'text-slate-400'}">
+          <span class="${state.tab === t.id ? 'bg-emerald-100' : ''} rounded-full px-4 py-1">${icon(t.icon, 'w-6 h-6')}</span>
+          <span class="text-[11px] font-semibold">${t.label}</span>
+        </button>`).join('')}
+    </div>
+  </nav>`;
+}
+
+function tabView() {
+  switch (state.tab) {
+    case 'projects': return projectsView();
+    case 'compute': return computeView();
+    case 'scripts': return scriptsView();
+    case 'leads': return leadsView();
+    default: return homeView();
+  }
+}
+
+function render() {
+  const app = $('#app');
+  if (!state.user) {
+    app.innerHTML = loginView();
+    return;
+  }
+  app.innerHTML = shellView();
+}
+
+function renderMain() {
+  const main = $('#main');
+  if (!main) { render(); return; }
+  main.innerHTML = tabView();
+  document.querySelectorAll('.nav-btn').forEach((b) => {
+    const active = b.dataset.tab === state.tab;
+    b.classList.toggle('text-emerald-700', active);
+    b.classList.toggle('text-slate-400', !active);
+    const pill = b.querySelector('span');
+    pill.classList.toggle('bg-emerald-100', active);
+  });
+}
+
+function goTab(tab) {
+  state.tab = tab;
+  renderMain();
+  window.scrollTo({ top: 0 });
+}
+
+/* ============================== VIEWS: HOME ============================== */
+
+function dashboardStats() {
+  const leads = state.data.leads;
+  const start = isoDay(0);
+  const end = isoDay(6);
+  return {
+    active: leads.filter((l) => l.status !== 'Closed').length,
+    trippings: leads.filter((l) => l.trippingDate && l.trippingDate >= start && l.trippingDate <= end).length,
+    reserved: leads.filter((l) => l.status === 'Reserved').length,
+    closed: leads.filter((l) => l.status === 'Closed').length
+  };
+}
+
+function homeView() {
+  const s = dashboardStats();
+  const anns = state.data.announcements;
+  const top = anns[0];
+  const rest = anns.slice(1);
+  const shownRest = state.showAllAnn ? rest : rest.slice(0, 2);
+  const scope = isLeader() ? 'Whole team' : 'Your leads';
+  const upcoming = state.data.leads
+    .filter((l) => l.trippingDate && l.trippingDate >= isoDay(0) && l.status !== 'Closed')
+    .sort((a, b) => a.trippingDate.localeCompare(b.trippingDate))
+    .slice(0, 5);
+
+  const statCard = (label, value, sub, color, iconName, tab, status) => `
+    <button type="button" data-action="statJump" data-tab="${tab}" data-status="${status}" class="text-left bg-white rounded-2xl p-4 shadow-sm border border-slate-100 active:scale-[.98]">
+      <div class="flex items-center justify-between">
+        <span class="w-9 h-9 rounded-xl ${color} flex items-center justify-center">${icon(iconName, 'w-5 h-5')}</span>
+        <span class="text-3xl font-extrabold text-slate-900">${value}</span>
+      </div>
+      <div class="mt-2 text-sm font-semibold text-slate-800 leading-tight">${label}</div>
+      <div class="text-[11px] text-slate-400">${sub}</div>
+    </button>`;
+
+  return `
+  <section class="p-4 space-y-5 fade-in">
+    <div>
+      <p class="text-sm text-slate-500">${greeting()},</p>
+      <h2 class="text-2xl font-extrabold text-slate-900 tracking-tight">${esc(firstName(state.user.name))}</h2>
+    </div>
+
+    ${top ? `
+    <div class="relative rounded-3xl p-5 text-white shadow-lg overflow-hidden ${top.priority === 'Urgent' ? 'bg-gradient-to-br from-gold-500 via-gold-600 to-amber-700' : 'bg-gradient-to-br from-emerald-700 to-emerald-900'}">
+      <div class="absolute -right-6 -top-6 w-28 h-28 rounded-full bg-white/10"></div>
+      <div class="relative">
+        <div class="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider">
+          ${icon('megaphone', 'w-4 h-4')} ${top.priority === 'Urgent' ? 'Urgent Team Update' : 'Team Announcement'}
+          ${isLeader() ? `<button type="button" data-action="archiveAnn" data-id="${esc(top.id)}" class="ml-auto bg-white/20 rounded-full px-2.5 py-1 normal-case tracking-normal font-semibold">Archive</button>` : ''}
+        </div>
+        <h3 class="text-lg font-extrabold mt-2 leading-snug">${esc(top.title)}</h3>
+        <p class="text-sm mt-1.5 text-white/90 leading-relaxed whitespace-pre-line">${esc(top.message)}</p>
+        <p class="text-[11px] mt-3 text-white/70">${esc(top.postedBy)} · ${timeAgo(top.createdAt)}</p>
+      </div>
+    </div>` : `
+    <div class="rounded-3xl p-5 bg-white border border-dashed border-slate-300 text-center text-sm text-slate-500">No announcements yet.</div>`}
+
+    ${isLeader() ? `
+    <button type="button" data-action="announcementForm" class="w-full flex items-center justify-center gap-2 bg-emerald-700 text-white font-bold rounded-2xl py-3 shadow active:scale-[.99]">${icon('megaphone')} Post Team Announcement</button>` : ''}
+
+    ${rest.length ? `
+    <div class="space-y-2">
+      ${shownRest.map((a) => `
+        <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-100">
+          <div class="flex items-start gap-2">
+            <span class="mt-1 w-2 h-2 rounded-full shrink-0 ${a.priority === 'Urgent' ? 'bg-gold-500' : 'bg-emerald-500'}"></span>
+            <div class="flex-1 min-w-0">
+              <div class="font-bold text-sm text-slate-900">${esc(a.title)}</div>
+              <p class="text-sm text-slate-600 mt-0.5 leading-relaxed whitespace-pre-line">${esc(a.message)}</p>
+              <p class="text-[11px] text-slate-400 mt-1.5">${esc(a.postedBy)} · ${timeAgo(a.createdAt)}</p>
+            </div>
+            ${isLeader() ? `<button type="button" data-action="archiveAnn" data-id="${esc(a.id)}" class="text-slate-400 p-1" aria-label="Archive">${icon('archive', 'w-5 h-5')}</button>` : ''}
+          </div>
+        </div>`).join('')}
+      ${rest.length > 2 ? `<button type="button" data-action="toggleAnn" class="w-full text-sm font-semibold text-emerald-700 py-2">${state.showAllAnn ? 'Show less' : 'Show all ' + rest.length + ' announcements'}</button>` : ''}
+    </div>` : ''}
+
+    <div>
+      <div class="flex items-center justify-between mb-2">
+        <h3 class="font-bold text-slate-900">Quick Stats</h3>
+        <span class="text-[11px] font-semibold text-slate-400 uppercase tracking-wide">${scope}</span>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        ${statCard('Total Active Leads', s.active, 'Not yet closed', 'bg-sky-100 text-sky-700', 'users', 'leads', 'All')}
+        ${statCard('Trippings This Week', s.trippings, 'Today to next 7 days', 'bg-amber-100 text-amber-700', 'calendar', 'leads', 'Tripping Scheduled')}
+        ${statCard('Reserved Units', s.reserved, 'Waiting for docs', 'bg-gold-100 text-gold-700', 'building', 'leads', 'Reserved')}
+        ${statCard('Closed Sales', s.closed, 'Total closed', 'bg-emerald-100 text-emerald-700', 'trophy', 'leads', 'Closed')}
+      </div>
+    </div>
+
+    <div>
+      <h3 class="font-bold text-slate-900 mb-2">Upcoming Trippings</h3>
+      ${upcoming.length ? `
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-100 divide-y divide-slate-100">
+        ${upcoming.map((l) => `
+          <button type="button" data-action="openDeal" data-id="${esc(l.id)}" class="w-full text-left flex items-center gap-3 p-3.5 active:bg-slate-50">
+            <div class="w-12 shrink-0 text-center rounded-xl bg-amber-50 text-amber-800 py-1.5">
+              <div class="text-[10px] font-bold uppercase">${esc(new Date(l.trippingDate + 'T00:00:00').toLocaleDateString('en-PH', { month: 'short' }))}</div>
+              <div class="text-lg font-extrabold leading-none">${esc(String(Number(l.trippingDate.slice(8, 10))))}</div>
+            </div>
+            <div class="flex-1 min-w-0">
+              <div class="font-semibold text-sm text-slate-900 truncate">${esc(l.clientName)}</div>
+              <div class="text-xs text-slate-500 truncate">${esc(projectNameOf(l))}${isLeader() ? ' · ' + esc(l.agentName) : ''}</div>
+            </div>
+            <span class="text-[10px] font-bold px-2 py-1 rounded-full ${STATUS_STYLE[l.status] || ''}">${esc(l.status)}</span>
+          </button>`).join('')}
+      </div>` : `<div class="bg-white rounded-2xl p-4 text-sm text-slate-500 border border-slate-100">Walang naka-schedule na tripping. Mag-book na sa Leads tab.</div>`}
+    </div>
+
+    <div>
+      <div class="flex items-center justify-between mb-2">
+        <h3 class="font-bold text-slate-900 flex items-center gap-1.5">${icon('trophy', 'w-5 h-5 text-gold-500')} Team Leaderboard</h3>
+        <div class="flex bg-slate-200/70 rounded-full p-0.5 text-[11px] font-bold">
+          <button type="button" data-action="lbSort" data-sort="closed" class="px-3 py-1.5 rounded-full ${state.lbSort === 'closed' ? 'bg-white text-emerald-800 shadow' : 'text-slate-500'}">Closed</button>
+          <button type="button" data-action="lbSort" data-sort="trippings" class="px-3 py-1.5 rounded-full ${state.lbSort === 'trippings' ? 'bg-white text-emerald-800 shadow' : 'text-slate-500'}">Trippings</button>
+        </div>
+      </div>
+      ${leaderboardView()}
+    </div>
+  </section>`;
+}
+
+function leaderboardView() {
+  const list = state.data.leaderboard.slice().sort((a, b) => state.lbSort === 'trippings'
+    ? (b.trippings - a.trippings) || (b.closed - a.closed) || a.name.localeCompare(b.name)
+    : (b.closed - a.closed) || (b.trippings - a.trippings) || (b.reserved - a.reserved) || a.name.localeCompare(b.name));
+  if (!list.length) return `<div class="bg-white rounded-2xl p-4 text-sm text-slate-500 border border-slate-100">No agents yet.</div>`;
+  const medal = ['bg-gold-400 text-emerald-950', 'bg-slate-300 text-slate-800', 'bg-amber-600 text-white'];
+  return `
+  <div class="bg-white rounded-2xl shadow-sm border border-slate-100 divide-y divide-slate-100">
+    ${list.map((r, i) => {
+      const me = state.user && r.id === state.user.id;
+      return `
+      <div class="flex items-center gap-3 p-3.5 ${me ? 'bg-emerald-50/70' : ''}">
+        <span class="w-8 h-8 rounded-full flex items-center justify-center text-sm font-extrabold ${medal[i] || 'bg-slate-100 text-slate-500'}">${i + 1}</span>
+        <div class="flex-1 min-w-0">
+          <div class="font-semibold text-sm text-slate-900 truncate">${esc(r.name)}${me ? ' <span class="text-[10px] font-bold text-emerald-700">(You)</span>' : ''}</div>
+          <div class="text-[11px] text-slate-400">${r.leads} leads · ${r.reserved} reserved</div>
+        </div>
+        <div class="text-center w-14">
+          <div class="text-base font-extrabold ${state.lbSort === 'trippings' ? 'text-amber-600' : 'text-slate-700'}">${r.trippings}</div>
+          <div class="text-[10px] text-slate-400 font-semibold">Trippings</div>
+        </div>
+        <div class="text-center w-14">
+          <div class="text-base font-extrabold ${state.lbSort === 'closed' ? 'text-emerald-700' : 'text-slate-700'}">${r.closed}</div>
+          <div class="text-[10px] text-slate-400 font-semibold">Closed</div>
+        </div>
+      </div>`;
+    }).join('')}
+  </div>`;
+}
+
+/* ============================== VIEWS: PROJECTS ========================== */
+
+function projectChips() {
+  const provinces = Array.from(new Set(state.data.properties.map((p) => province(p.location)))).sort();
+  return [{ key: 'all', label: 'All' }]
+    .concat(PROPERTY_TYPES.map((t) => ({ key: 'type:' + t, label: t })))
+    .concat(provinces.map((p) => ({ key: 'loc:' + p, label: p, loc: true })));
+}
+
+function filteredProperties() {
+  const q = state.proj.search.toLowerCase();
+  const chip = state.proj.chip;
+  return state.data.properties.filter((p) => {
+    if (chip.startsWith('type:') && p.propertyType !== chip.slice(5)) return false;
+    if (chip.startsWith('loc:') && province(p.location) !== chip.slice(4)) return false;
+    if (!q) return true;
+    return [p.projectName, p.developer, p.location, p.propertyType, p.highlights].join(' ').toLowerCase().includes(q);
+  });
+}
+
+function projectsView() {
+  return `
+  <section class="p-4 space-y-3 fade-in">
+    <div class="flex items-center justify-between gap-3">
+      <div>
+        <h2 class="text-xl font-extrabold text-slate-900 tracking-tight">Property Inventory Vault</h2>
+        <p class="text-xs text-slate-500">${state.data.properties.length} projects</p>
+      </div>
+      ${isLeader() ? `<button type="button" data-action="propertyForm" class="shrink-0 inline-flex items-center gap-1 bg-emerald-700 text-white text-sm font-bold rounded-full pl-3 pr-4 py-2.5 shadow active:scale-95">${icon('plus', 'w-4 h-4')} Add</button>` : ''}
+    </div>
+    <div class="relative">
+      <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">${icon('search')}</span>
+      <input data-input="projSearch" value="${esc(state.proj.search)}" class="field pl-10" placeholder="Search project, developer, location" type="search">
+    </div>
+    <div class="flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 pb-1">
+      ${projectChips().map((c) => `
+        <button type="button" data-action="projChip" data-chip="${esc(c.key)}" class="shrink-0 text-xs font-semibold rounded-full px-3.5 py-2 border ${state.proj.chip === c.key ? 'bg-emerald-700 text-white border-emerald-700' : 'bg-white text-slate-600 border-slate-200'}">${c.loc ? '<span class="opacity-60">in </span>' : ''}${esc(c.label)}</button>`).join('')}
+    </div>
+    <div id="projList" class="grid gap-3 sm:grid-cols-2">${projectCards()}</div>
+  </section>`;
+}
+
+function projectCards() {
+  const list = filteredProperties();
+  if (!list.length) return `<div class="sm:col-span-2 bg-white rounded-2xl p-6 text-center text-sm text-slate-500 border border-slate-100">Walang tugmang project. Subukan ang ibang search o filter.</div>`;
+  return list.map((p) => {
+    const c = propertyLoan(p);
+    return `
+    <article class="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden flex flex-col">
+      <div class="h-1.5 bg-gradient-to-r from-emerald-600 via-emerald-500 to-gold-400"></div>
+      <div class="p-4 flex-1 flex flex-col">
+        <div class="flex items-start gap-2">
+          <div class="flex-1 min-w-0">
+            <div class="flex flex-wrap gap-1.5 mb-1.5">
+              <span class="text-[10px] font-bold uppercase tracking-wide bg-slate-100 text-slate-600 rounded-full px-2 py-0.5">${esc(p.propertyType)}</span>
+              <span class="text-[10px] font-bold uppercase tracking-wide rounded-full px-2 py-0.5 ${PROP_STATUS_STYLE[p.status] || PROP_STATUS_STYLE.Available}">${esc(p.status || 'Available')}</span>
+            </div>
+            <h3 class="font-extrabold text-slate-900 leading-snug">${esc(p.projectName)}</h3>
+            <p class="text-xs text-slate-500">by ${esc(p.developer || 'Developer')}</p>
+          </div>
+          ${isLeader() ? `<button type="button" data-action="propertyForm" data-id="${esc(p.id)}" class="w-9 h-9 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center shrink-0" aria-label="Edit">${icon('pencil', 'w-4 h-4')}</button>` : ''}
+        </div>
+        <p class="text-xs text-slate-600 flex items-center gap-1 mt-2">${icon('pin', 'w-4 h-4 text-emerald-600')} ${esc(p.location)}</p>
+        <div class="mt-3 rounded-xl bg-emerald-50 p-3">
+          <div class="text-[11px] font-semibold text-emerald-800/70">Total Contract Price</div>
+          <div class="text-xl font-extrabold text-emerald-900">${pesoWhole(p.tcp)}</div>
+        </div>
+        <div class="grid grid-cols-3 gap-2 mt-2 text-center">
+          <div class="rounded-xl bg-slate-50 p-2">
+            <div class="text-[10px] text-slate-500 font-semibold">Reservation</div>
+            <div class="text-sm font-bold text-slate-900">${pesoWhole(p.reservationFee)}</div>
+          </div>
+          <div class="rounded-xl bg-slate-50 p-2">
+            <div class="text-[10px] text-slate-500 font-semibold">Downpayment</div>
+            <div class="text-sm font-bold text-slate-900">${esc(p.dpPercent)}% · ${esc(p.dpMonths)} mos</div>
+          </div>
+          <div class="rounded-xl bg-gold-50 p-2">
+            <div class="text-[10px] text-gold-700 font-semibold">Equity / mo</div>
+            <div class="text-sm font-bold text-gold-800">${pesoWhole(c.monthlyEquity)}</div>
+          </div>
+        </div>
+        ${highlightsOf(p).length ? `
+        <ul class="mt-3 space-y-1">
+          ${highlightsOf(p).map((h) => `<li class="flex items-start gap-1.5 text-xs text-slate-600">${icon('check', 'w-4 h-4 text-emerald-600 shrink-0')}<span>${esc(h)}</span></li>`).join('')}
+        </ul>` : ''}
+        <div class="grid grid-cols-2 gap-2 mt-4 pt-3 border-t border-slate-100 mt-auto">
+          <button type="button" data-action="useInCalc" data-id="${esc(p.id)}" class="inline-flex items-center justify-center gap-1.5 text-sm font-bold text-emerald-800 bg-emerald-50 rounded-xl py-2.5 active:scale-95">${icon('calculator', 'w-4 h-4')} Compute</button>
+          <button type="button" data-action="useInScript" data-id="${esc(p.id)}" class="inline-flex items-center justify-center gap-1.5 text-sm font-bold text-gold-800 bg-gold-50 rounded-xl py-2.5 active:scale-95">${icon('script', 'w-4 h-4')} Scripts</button>
+        </div>
+      </div>
+    </article>`;
+  }).join('');
+}
+
+/* ============================== VIEWS: COMPUTE =========================== */
+
+function computeView() {
+  const k = state.calc;
+  const props = state.data.properties;
+  const input = (field, label, value, suffix = '') => `
+    <div>
+      <label class="label">${label}</label>
+      <div class="relative">
+        <input data-input="calc" data-field="${field}" type="number" inputmode="decimal" min="0" step="any" value="${esc(value)}" class="field ${suffix ? 'pr-12' : ''}">
+        ${suffix ? `<span class="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">${suffix}</span>` : ''}
+      </div>
+    </div>`;
+  return `
+  <section class="p-4 space-y-4 fade-in">
+    <div>
+      <h2 class="text-xl font-extrabold text-slate-900 tracking-tight">Pag-IBIG and Bank Loan Calculator</h2>
+      <p class="text-xs text-slate-500">Instant computation para sa client mo</p>
+    </div>
+    <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-100 space-y-3">
+      <div>
+        <label class="label">Auto-fill from Inventory Vault</label>
+        <select data-change="calcProperty" class="field">
+          <option value="">Manual input mode</option>
+          ${props.map((p) => `<option value="${esc(p.id)}" ${k.propertyId === p.id ? 'selected' : ''}>${esc(p.projectName)} (${pesoWhole(p.tcp)})</option>`).join('')}
+        </select>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        ${input('tcp', 'Total Contract Price', k.tcp, 'PHP')}
+        ${input('rf', 'Reservation Fee', k.rf, 'PHP')}
+        ${input('dpPercent', 'Downpayment', k.dpPercent, '%')}
+        ${input('dpMonths', 'Months to Pay DP', k.dpMonths, 'mos')}
+      </div>
+      <details class="group">
+        <summary class="text-xs font-semibold text-emerald-700 cursor-pointer select-none py-1">Adjust interest rates</summary>
+        <div class="grid grid-cols-2 gap-3 mt-2">
+          ${input('pagibigRate', 'Pag-IBIG rate', k.pagibigRate, '%')}
+          ${input('bankRate', 'Bank rate', k.bankRate, '%')}
+        </div>
+      </details>
+    </div>
+    <div id="calcResults">${calcResultsView()}</div>
+  </section>`;
+}
+
+function calcResultsView() {
+  const c = computeLoan(state.calc);
+  const box = (label, value, sub, cls) => `
+    <div class="rounded-2xl p-3.5 ${cls}">
+      <div class="text-[11px] font-semibold opacity-70">${label}</div>
+      <div class="text-lg font-extrabold leading-tight mt-0.5">${value}</div>
+      ${sub ? `<div class="text-[10px] opacity-60 mt-0.5">${sub}</div>` : ''}
+    </div>`;
+  const table = (title, rate, rows, accent) => `
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
+      <div class="px-4 py-3 ${accent} flex items-center justify-between">
+        <div class="font-bold text-sm">${title}</div>
+        <div class="text-[11px] font-bold opacity-80">${rate}% per year</div>
+      </div>
+      <div class="grid grid-cols-3 text-[10px] font-bold uppercase tracking-wide text-slate-400 px-4 pt-2.5 pb-1">
+        <span>Term</span><span class="text-right">Monthly</span><span class="text-right">Req. Income</span>
+      </div>
+      ${rows.map((r) => `
+        <div class="grid grid-cols-3 items-center px-4 py-2.5 border-t border-slate-100 text-sm">
+          <span class="font-semibold text-slate-700">${r.years} yrs</span>
+          <span class="text-right font-extrabold text-slate-900">${peso(r.monthly)}</span>
+          <span class="text-right text-slate-600">${peso(r.income)}</span>
+        </div>`).join('')}
+    </div>`;
+  return `
+  <div class="space-y-3">
+    <div class="grid grid-cols-2 gap-3">
+      ${box('Net Downpayment', peso(c.netDownpayment), 'DP ' + peso(c.downpayment) + ' less RF', 'bg-white border border-slate-100 text-slate-900')}
+      ${box('Monthly Equity', peso(c.monthlyEquity), c.dpMonths > 0 ? 'for ' + c.dpMonths + ' months' : 'one-time payment', 'bg-gold-50 text-gold-800')}
+      ${box('Loanable Amount', peso(c.loanable), (Math.round((100 - c.dpPercent) * 100) / 100) + '% of TCP', 'bg-emerald-50 text-emerald-900')}
+      ${box('Total Contract Price', peso(c.tcp), 'Reservation ' + peso(c.rf), 'bg-white border border-slate-100 text-slate-900')}
+    </div>
+    ${c.overPagibigCap ? `<div class="text-xs bg-rose-50 text-rose-700 rounded-xl p-3 font-medium">Lampas sa Pag-IBIG max loan na ${pesoWhole(CONFIG.PAGIBIG_MAX_LOAN)}. Kailangan ng mas malaking downpayment o bank financing.</div>` : ''}
+    ${table('Pag-IBIG Housing Loan', c.pagibigRate, c.pagibig, 'bg-emerald-700 text-white')}
+    ${table('Bank Financing', c.bankRate, c.bank, 'bg-slate-800 text-white')}
+    <p class="text-[11px] text-slate-500 px-1 leading-relaxed">Required Gross Monthly Income uses the 30 percent rule: the monthly amortization should be at most 30 percent of the client's gross income. Estimates only.</p>
+    <button type="button" data-action="copyCalc" class="w-full flex items-center justify-center gap-2 bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow-lg shadow-emerald-900/20 active:scale-[.99]">${icon('copy')} Copy Computation</button>
+  </div>`;
+}
+
+/* ============================== VIEWS: SCRIPTS =========================== */
+
+function scriptsView() {
+  const props = state.data.properties;
+  if (!state.script.propertyId && props.length) state.script.propertyId = props[0].id;
+  const p = propertyById(state.script.propertyId);
+  return `
+  <section class="p-4 space-y-4 fade-in">
+    <div>
+      <h2 class="text-xl font-extrabold text-slate-900 tracking-tight">Sales Script and Ad Generator</h2>
+      <p class="text-xs text-slate-500">Taglish scripts na ready i-paste sa FB, Messenger at Viber</p>
+    </div>
+    <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-100 space-y-3">
+      <div>
+        <label class="label">Property</label>
+        <select data-change="scriptProperty" class="field">
+          ${props.map((x) => `<option value="${esc(x.id)}" ${state.script.propertyId === x.id ? 'selected' : ''}>${esc(x.projectName)}</option>`).join('')}
+        </select>
+      </div>
+      <div>
+        <label class="label">Template</label>
+        <div class="flex flex-wrap gap-2">
+          ${TEMPLATES.map((t) => `
+            <button type="button" data-action="scriptTemplate" data-id="${t.id}" class="text-xs font-semibold rounded-full px-3.5 py-2 border ${state.script.template === t.id ? 'bg-gold-400 text-emerald-950 border-gold-400' : 'bg-white text-slate-600 border-slate-200'}">${t.label}</button>`).join('')}
+        </div>
+      </div>
+      <div>
+        <label class="label">Client name (optional)</label>
+        <input data-input="scriptClient" value="${esc(state.script.clientName)}" class="field" placeholder="e.g. Ma'am Grace">
+      </div>
+    </div>
+    ${p ? `
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
+      <div class="px-4 py-3 bg-emerald-900 text-white flex items-center justify-between">
+        <span class="text-sm font-bold">${esc((TEMPLATES.find((t) => t.id === state.script.template) || TEMPLATES[0]).label)}</span>
+        <span class="text-[10px] font-bold uppercase tracking-wide text-emerald-200">Plain text</span>
+      </div>
+      <textarea id="scriptOut" rows="16" class="w-full p-4 text-[15px] leading-relaxed text-slate-800 outline-none resize-y">${esc(generateScript(state.script.template, p, state.script.clientName))}</textarea>
+    </div>
+    <div class="grid grid-cols-3 gap-2">
+      <button type="button" data-action="regenScript" class="col-span-1 flex items-center justify-center gap-1.5 bg-white border border-slate-200 text-slate-700 font-bold rounded-2xl py-3.5 active:scale-[.99]">${icon('refresh', 'w-4 h-4')} Reset</button>
+      <button type="button" data-action="copyScript" class="col-span-2 flex items-center justify-center gap-2 bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow-lg shadow-emerald-900/20 active:scale-[.99]">${icon('copy')} Copy Script</button>
+    </div>
+    <p class="text-[11px] text-slate-500 px-1">Pwede mong i-edit ang text bago i-copy. Walang asterisks, hashtags o markdown symbols kaya malinis pag pinaste.</p>` : `
+    <div class="bg-white rounded-2xl p-6 text-center text-sm text-slate-500 border border-slate-100">Wala pang property sa Inventory Vault.</div>`}
+  </section>`;
+}
+
+/* ============================== VIEWS: LEADS ============================= */
+
+function filteredLeads(ignoreStatus) {
+  const v = state.leadsView;
+  const q = v.search.toLowerCase();
+  return state.data.leads.filter((l) => {
+    if (!ignoreStatus && v.status !== 'All' && l.status !== v.status) return false;
+    if (isLeader() && v.agent !== 'All' && l.agentId !== v.agent) return false;
+    if (!q) return true;
+    return [l.clientName, l.contact, projectNameOf(l), l.agentName, l.financing, l.notes].join(' ').toLowerCase().includes(q);
+  });
+}
+
+function leadsView() {
+  const v = state.leadsView;
+  const base = filteredLeads(true);
+  const counts = { All: base.length };
+  LEAD_STATUSES.forEach((s) => { counts[s] = base.filter((l) => l.status === s).length; });
+  const agentOptions = state.data.agents;
+  return `
+  <section class="p-4 space-y-3 fade-in">
+    <div class="flex items-center justify-between gap-3">
+      <div>
+        <h2 class="text-xl font-extrabold text-slate-900 tracking-tight">Lead Pipeline</h2>
+        <p class="text-xs text-slate-500">${isLeader() ? 'All leads ng buong team' : 'Ang iyong mga leads'}</p>
+      </div>
+      <button type="button" data-action="leadForm" class="shrink-0 inline-flex items-center gap-1 bg-emerald-700 text-white text-sm font-bold rounded-full pl-3 pr-4 py-2.5 shadow active:scale-95">${icon('plus', 'w-4 h-4')} Add Lead</button>
+    </div>
+    <div class="flex gap-2">
+      <div class="relative flex-1">
+        <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">${icon('search')}</span>
+        <input data-input="leadSearch" value="${esc(v.search)}" class="field pl-10" placeholder="Search client, project, contact" type="search">
+      </div>
+      ${isLeader() ? `
+      <select data-change="leadAgent" class="field !w-36 shrink-0 text-sm">
+        <option value="All">All agents</option>
+        ${agentOptions.map((a) => `<option value="${esc(a.id)}" ${v.agent === a.id ? 'selected' : ''}>${esc(firstName(a.name))}</option>`).join('')}
+      </select>` : ''}
+    </div>
+    <div class="flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 pb-1">
+      ${['All'].concat(LEAD_STATUSES).map((s) => `
+        <button type="button" data-action="leadTab" data-status="${esc(s)}" class="shrink-0 inline-flex items-center gap-1.5 text-xs font-semibold rounded-full px-3.5 py-2 border ${v.status === s ? 'bg-emerald-700 text-white border-emerald-700' : 'bg-white text-slate-600 border-slate-200'}">
+          ${s === 'All' ? '' : `<span class="w-2 h-2 rounded-full ${STATUS_DOT[s]}"></span>`}${esc(s)}
+          <span class="${v.status === s ? 'bg-white/20' : 'bg-slate-100'} rounded-full px-1.5 text-[10px]">${counts[s]}</span>
+        </button>`).join('')}
+    </div>
+    <div id="leadList" class="space-y-2.5">${leadCards()}</div>
+  </section>`;
+}
+
+function leadCards() {
+  const list = filteredLeads(false);
+  if (!list.length) return `<div class="bg-white rounded-2xl p-6 text-center text-sm text-slate-500 border border-slate-100">Walang lead dito. Tap <b>Add Lead</b> para magdagdag.</div>`;
+  return list.map((l) => {
+    const chatCount = state.data.chats.filter((c) => c.leadId === l.id && c.role !== 'System').length;
+    return `
+    <button type="button" data-action="openDeal" data-id="${esc(l.id)}" class="w-full text-left bg-white rounded-2xl p-4 shadow-sm border border-slate-100 active:scale-[.99]">
+      <div class="flex items-start gap-3">
+        <span class="w-10 h-10 rounded-full bg-emerald-100 text-emerald-800 text-sm font-extrabold flex items-center justify-center shrink-0">${esc(initials(l.clientName))}</span>
+        <div class="flex-1 min-w-0">
+          <div class="flex items-start justify-between gap-2">
+            <div class="font-bold text-slate-900 leading-snug">${esc(l.clientName)}</div>
+            <span class="shrink-0 text-[10px] font-bold px-2 py-1 rounded-full ${STATUS_STYLE[l.status] || ''}">${esc(l.status)}</span>
+          </div>
+          <div class="text-xs text-slate-500 mt-0.5 truncate">${esc(l.contact || 'No contact yet')}</div>
+          <div class="text-sm text-slate-700 mt-1.5 flex items-center gap-1 truncate">${icon('building', 'w-4 h-4 text-emerald-600 shrink-0')}<span class="truncate">${esc(projectNameOf(l))}</span></div>
+          <div class="flex flex-wrap items-center gap-1.5 mt-2">
+            <span class="text-[10px] font-bold border rounded-full px-2 py-0.5 ${FIN_STYLE[l.financing] || ''}">${esc(l.financing)}</span>
+            ${l.trippingDate ? `<span class="text-[10px] font-semibold bg-amber-50 text-amber-800 rounded-full px-2 py-0.5 inline-flex items-center gap-1">${icon('calendar', 'w-3 h-3')}${esc(fmtDate(l.trippingDate))}</span>` : ''}
+            <span class="text-[10px] font-semibold bg-slate-100 text-slate-600 rounded-full px-2 py-0.5">Agent: ${esc(l.agentName)}</span>
+            ${chatCount ? `<span class="text-[10px] font-semibold bg-sky-50 text-sky-700 rounded-full px-2 py-0.5 inline-flex items-center gap-1">${icon('chat', 'w-3 h-3')}${chatCount}</span>` : ''}
+          </div>
+        </div>
+      </div>
+    </button>`;
+  }).join('');
+}
+
+/* ============================== MODALS =================================== */
+
+function propertyFormView(p) {
+  const v = p || { projectName: '', developer: '', location: '', propertyType: 'House and Lot', tcp: '', reservationFee: '', dpPercent: 10, dpMonths: 24, highlights: '', status: 'Available' };
+  return `
+    ${modalHeader(p ? 'Edit Property' : 'Add Property', 'Inventory Vault')}
+    <form data-submit="property" class="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+      <input type="hidden" name="id" value="${esc(p ? p.id : '')}">
+      <div><label class="label">Project Name</label><input name="projectName" class="field" required value="${esc(v.projectName)}" placeholder="e.g. Verdana Heights"></div>
+      <div><label class="label">Developer</label><input name="developer" class="field" value="${esc(v.developer)}" placeholder="e.g. Sampaguita Land Inc."></div>
+      <div><label class="label">Location (City, Province)</label><input name="location" class="field" required value="${esc(v.location)}" placeholder="e.g. General Trias, Cavite"></div>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="label">Property Type</label><select name="propertyType" class="field">${PROPERTY_TYPES.map((t) => `<option ${v.propertyType === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+        <div><label class="label">Status</label><select name="status" class="field">${PROPERTY_STATUSES.map((t) => `<option ${v.status === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="label">Total Contract Price (PHP)</label><input name="tcp" type="number" inputmode="decimal" min="1" step="any" required class="field" value="${esc(v.tcp)}"></div>
+        <div><label class="label">Reservation Fee (PHP)</label><input name="reservationFee" type="number" inputmode="decimal" min="0" step="any" class="field" value="${esc(v.reservationFee)}"></div>
+        <div><label class="label">Downpayment (%)</label><input name="dpPercent" type="number" inputmode="decimal" min="0" max="100" step="any" class="field" value="${esc(v.dpPercent)}"></div>
+        <div><label class="label">Months to Pay DP</label><input name="dpMonths" type="number" inputmode="numeric" min="0" step="1" class="field" value="${esc(v.dpMonths)}"></div>
+      </div>
+      <div><label class="label">Key Highlights (one per line)</label><textarea name="highlights" rows="4" class="field" placeholder="3 bedrooms&#10;Near CALAX exit&#10;Pag-IBIG accredited">${esc(highlightsOf(v).join('\n'))}</textarea></div>
+      <button type="submit" class="w-full bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow active:scale-[.99]">${p ? 'Save Changes' : 'Add Property'}</button>
+    </form>`;
+}
+
+function announcementFormView() {
+  return `
+    ${modalHeader('Post Team Announcement', 'Makikita ito ng buong team sa Home')}
+    <form data-submit="announcement" class="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+      <div><label class="label">Title</label><input name="title" class="field" required maxlength="120" placeholder="e.g. Price increase on the 15th"></div>
+      <div><label class="label">Message</label><textarea name="message" rows="5" class="field" required maxlength="1500" placeholder="Details for the team..."></textarea></div>
+      <div>
+        <label class="label">Priority</label>
+        <div class="grid grid-cols-2 gap-2">
+          ${PRIORITIES.map((p, i) => `
+            <label class="flex items-center gap-2 border border-slate-200 rounded-xl p-3 has-[:checked]:border-emerald-600 has-[:checked]:bg-emerald-50">
+              <input type="radio" name="priority" value="${p}" ${i === 1 ? 'checked' : ''} class="accent-emerald-700">
+              <span class="text-sm font-semibold">${p}</span>
+            </label>`).join('')}
+        </div>
+      </div>
+      <button type="submit" class="w-full bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow active:scale-[.99]">Post Announcement</button>
+    </form>`;
+}
+
+function leadFormView(l) {
+  const v = l || { clientName: '', contact: '', propertyId: '', financing: 'Pag-IBIG', status: 'New Inquiry', trippingDate: '', agentId: state.user.id, notes: '' };
+  return `
+    ${modalHeader(l ? 'Edit Lead' : 'Add Lead', l ? l.clientName : 'Bagong client sa pipeline')}
+    <form data-submit="lead" class="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+      <input type="hidden" name="id" value="${esc(l ? l.id : '')}">
+      <div><label class="label">Client Name</label><input name="clientName" class="field" required maxlength="120" value="${esc(v.clientName)}" placeholder="e.g. Juan and Maria Dela Cruz"></div>
+      <div><label class="label">Phone or Messenger Name</label><input name="contact" class="field" maxlength="120" value="${esc(v.contact)}" placeholder="e.g. 0917 123 4567 or Messenger: Juan DC"></div>
+      <div>
+        <label class="label">Preferred Project</label>
+        <select name="propertyId" class="field">
+          <option value="">Undecided</option>
+          ${state.data.properties.map((p) => `<option value="${esc(p.id)}" ${v.propertyId === p.id ? 'selected' : ''}>${esc(p.projectName)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="label">Financing Type</label><select name="financing" class="field">${FINANCING_TYPES.map((f) => `<option ${v.financing === f ? 'selected' : ''}>${f}</option>`).join('')}</select></div>
+        <div><label class="label">Status</label><select name="status" class="field">${LEAD_STATUSES.map((s) => `<option ${v.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+      </div>
+      <div><label class="label">Tripping Date</label><input name="trippingDate" type="date" class="field" value="${esc(v.trippingDate)}"></div>
+      ${isLeader() ? `
+      <div>
+        <label class="label">Assigned Agent</label>
+        <select name="agentId" class="field">
+          ${state.data.agents.map((a) => `<option value="${esc(a.id)}" ${v.agentId === a.id ? 'selected' : ''}>${esc(a.name)} (${esc(a.role)})</option>`).join('')}
+        </select>
+      </div>` : ''}
+      <div><label class="label">Notes</label><textarea name="notes" rows="3" class="field" maxlength="1500" placeholder="Budget, family size, requirements...">${esc(v.notes)}</textarea></div>
+      <button type="submit" class="w-full bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow active:scale-[.99]">${l ? 'Save Changes' : 'Add Lead'}</button>
+    </form>`;
+}
+
+function dealRoomView(l) {
+  const p = propertyById(l.propertyId);
+  const contact = String(l.contact || '');
+  const phoneDigits = contact.replace(/[^0-9+]/g, '');
+  const callable = /^(\+?63|0)9\d{9}$/.test(phoneDigits);
+  return `
+    <div class="flex items-center gap-3 px-4 pt-4 pb-3 border-b border-slate-100 bg-emerald-900 text-white">
+      <span class="w-11 h-11 rounded-full bg-gold-400 text-emerald-950 font-extrabold flex items-center justify-center shrink-0">${esc(initials(l.clientName))}</span>
+      <div class="flex-1 min-w-0">
+        <div class="text-[10px] font-bold uppercase tracking-wider text-gold-200">Deal Room</div>
+        <h3 class="font-extrabold text-lg leading-tight truncate">${esc(l.clientName)}</h3>
+      </div>
+      <button type="button" data-action="leadForm" data-id="${esc(l.id)}" class="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center" aria-label="Edit lead">${icon('pencil', 'w-5 h-5')}</button>
+      <button type="button" data-action="closeModal" class="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center" aria-label="Close">${icon('x')}</button>
+    </div>
+    <div id="dealScroll" class="flex-1 overflow-y-auto bg-slate-50">
+      <div class="p-4 space-y-3">
+        <div class="bg-white rounded-2xl p-4 border border-slate-100 grid grid-cols-2 gap-x-3 gap-y-2.5 text-sm">
+          <div class="col-span-2"><div class="text-[10px] font-bold uppercase text-slate-400">Preferred Project</div><div class="font-semibold text-slate-900">${esc(projectNameOf(l))}${p ? ` <span class="text-xs font-normal text-slate-500">· ${esc(p.location)} · ${pesoWhole(p.tcp)}</span>` : ''}</div></div>
+          <div><div class="text-[10px] font-bold uppercase text-slate-400">Contact</div><div class="font-semibold text-slate-900 break-words">${esc(contact || 'None')}</div></div>
+          <div><div class="text-[10px] font-bold uppercase text-slate-400">Financing</div><div><span class="text-[11px] font-bold border rounded-full px-2 py-0.5 ${FIN_STYLE[l.financing] || ''}">${esc(l.financing)}</span></div></div>
+          <div><div class="text-[10px] font-bold uppercase text-slate-400">Assigned Agent</div><div class="font-semibold text-slate-900">${esc(l.agentName)}</div></div>
+          <div>
+            <div class="text-[10px] font-bold uppercase text-slate-400">Tripping Date</div>
+            <input type="date" data-change="dealTripDate" data-id="${esc(l.id)}" value="${esc(l.trippingDate)}" class="mt-0.5 w-full text-sm font-semibold border border-slate-200 rounded-lg px-2 py-1.5">
+          </div>
+          ${l.notes ? `<div class="col-span-2"><div class="text-[10px] font-bold uppercase text-slate-400">Notes</div><div class="text-slate-700 whitespace-pre-line">${esc(l.notes)}</div></div>` : ''}
+          <div class="col-span-2 flex gap-2 pt-1">
+            ${callable ? `<a href="tel:${esc(phoneDigits)}" class="flex-1 inline-flex items-center justify-center gap-1.5 text-sm font-bold text-emerald-800 bg-emerald-50 rounded-xl py-2.5">${icon('phone', 'w-4 h-4')} Call</a>` : ''}
+            ${contact ? `<button type="button" data-action="copyContact" data-id="${esc(l.id)}" class="flex-1 inline-flex items-center justify-center gap-1.5 text-sm font-bold text-slate-700 bg-slate-100 rounded-xl py-2.5">${icon('copy', 'w-4 h-4')} Copy Contact</button>` : ''}
+            ${p ? `<button type="button" data-action="useInCalc" data-id="${esc(p.id)}" class="flex-1 inline-flex items-center justify-center gap-1.5 text-sm font-bold text-gold-800 bg-gold-50 rounded-xl py-2.5">${icon('calculator', 'w-4 h-4')} Compute</button>` : ''}
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl p-4 border border-slate-100">
+          <div class="text-[10px] font-bold uppercase text-slate-400 mb-2">Deal Status</div>
+          <div class="grid grid-cols-1 gap-1.5">
+            ${LEAD_STATUSES.map((s, i) => {
+              const currentIdx = LEAD_STATUSES.indexOf(l.status);
+              const done = i < currentIdx;
+              const current = s === l.status;
+              return `
+              <button type="button" data-action="dealStatus" data-id="${esc(l.id)}" data-status="${esc(s)}" class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold border ${current ? 'border-emerald-600 bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-600'} active:scale-[.99]">
+                <span class="w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-extrabold ${current ? 'bg-emerald-600 text-white' : done ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-400'}">${done ? icon('check', 'w-3.5 h-3.5') : i + 1}</span>
+                ${esc(s)}
+                ${current ? '<span class="ml-auto text-[10px] font-bold uppercase text-emerald-700">Current</span>' : ''}
+              </button>`;
+            }).join('')}
+          </div>
+        </div>
+
+        <div>
+          <div class="flex items-center gap-2 px-1 mb-2">
+            ${icon('chat', 'w-5 h-5 text-emerald-700')}
+            <h4 class="font-bold text-slate-900 text-sm">Deal Team Chat</h4>
+            <span class="text-[11px] text-slate-400">Para lang sa client na ito</span>
+          </div>
+          <div id="chatThread" class="space-y-2">${chatThreadView(l.id)}</div>
+        </div>
+      </div>
+    </div>
+    <form data-submit="chat" class="border-t border-slate-200 bg-white p-3 flex items-end gap-2">
+      <input type="hidden" name="leadId" value="${esc(l.id)}">
+      <textarea name="message" id="chatInput" rows="1" maxlength="1000" class="field !py-2.5 resize-none max-h-28" placeholder="Update, loan requirements, tripping..." required></textarea>
+      <button type="submit" class="w-12 h-12 shrink-0 rounded-full bg-emerald-700 text-white flex items-center justify-center shadow active:scale-95" aria-label="Send">${icon('send', 'w-5 h-5')}</button>
+    </form>`;
+}
+
+function chatThreadView(leadId) {
+  const chats = state.data.chats.filter((c) => c.leadId === leadId).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+  if (!chats.length) return `<div class="text-center text-xs text-slate-400 py-6 bg-white rounded-2xl border border-dashed border-slate-200">Wala pang usapan. Simulan ang thread para sa deal na ito.</div>`;
+  return chats.map((c) => {
+    if (c.role === 'System') {
+      return `<div class="text-center"><span class="inline-block text-[11px] text-slate-500 bg-slate-200/70 rounded-full px-3 py-1">${esc(c.message)} · ${timeAgo(c.createdAt)}</span></div>`;
+    }
+    const mine = state.user && c.userId === state.user.id;
+    const tl = c.role === 'Team Leader';
+    return `
+      <div class="flex ${mine ? 'justify-end' : 'justify-start'}">
+        <div class="max-w-[82%]">
+          <div class="text-[10px] font-semibold mb-0.5 ${mine ? 'text-right text-slate-400' : 'text-slate-500'}">
+            ${mine ? 'You' : esc(c.userName)}${tl ? ' <span class="text-gold-600 font-bold">TL</span>' : ''} · ${esc(fmtStamp(c.createdAt))}
+          </div>
+          <div class="rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-line break-words ${mine ? 'bg-emerald-700 text-white rounded-br-md' : tl ? 'bg-gold-50 text-slate-900 border border-gold-200 rounded-bl-md' : 'bg-white text-slate-900 border border-slate-200 rounded-bl-md'}">${esc(c.message)}</div>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function menuView() {
+  const u = state.user;
+  const mode = apiMode();
+  const item = (action, iconName, label, sub = '', extra = '') => `
+    <button type="button" data-action="${action}" ${extra} class="w-full flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-slate-50 active:bg-slate-100 text-left">
+      <span class="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center">${icon(iconName)}</span>
+      <span class="flex-1"><span class="block text-sm font-semibold text-slate-900">${label}</span>${sub ? `<span class="block text-[11px] text-slate-500">${sub}</span>` : ''}</span>
+    </button>`;
+  return `
+    ${modalHeader('Menu')}
+    <div class="flex-1 overflow-y-auto px-3 py-3">
+      <div class="flex items-center gap-3 p-3 rounded-2xl bg-emerald-50 mb-2">
+        <span class="w-12 h-12 rounded-full bg-emerald-700 text-white font-extrabold flex items-center justify-center">${esc(initials(u.name))}</span>
+        <div class="min-w-0">
+          <div class="font-bold text-slate-900 truncate">${esc(u.name)}</div>
+          <div class="text-xs text-slate-600">${esc(u.role)} · ${esc(u.agentCode)}</div>
+          <div class="text-[11px] text-slate-500 truncate">${esc(u.email)}</div>
+        </div>
+      </div>
+      ${item('switchDemo', 'swap', 'Switch Demo View', isLeader() ? 'Go to Agent View' : 'Go to Team Leader View', `data-role="${isLeader() ? 'agent' : 'leader'}"`)}
+      ${item('refreshData', 'refresh', 'Refresh Data', mode === 'sheets' ? 'Get the latest from Google Sheets' : 'Reload local data')}
+      ${item('openSettings', 'link', 'Connect Google Sheet', mode === 'sheets' ? 'Connected' : 'Currently in Local Demo Mode')}
+      ${isStandalone() ? '' : item('installApp', 'download', 'Install Ahente', 'Add to your home screen')}
+      ${item('logout', 'logout', 'Log Out')}
+      <p class="text-center text-[11px] text-slate-400 mt-4">Ahente v1.0 · Real Estate Team Workspace</p>
+    </div>`;
+}
+
+function settingsView() {
+  const current = apiUrl();
+  const mode = apiMode();
+  return `
+    ${modalHeader('Connect Google Sheet', mode === 'sheets' ? 'Connected to Google Sheets' : 'Local Demo Mode')}
+    <form data-submit="settings" class="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+      <p class="text-sm text-slate-600 leading-relaxed">Paste the Apps Script <b>Web App URL</b> (ends with <b>/exec</b>) so the whole team shares one Google Sheet. Leave it empty to stay in Local Demo Mode.</p>
+      <div><label class="label">Web App URL</label><input name="url" class="field text-sm" value="${esc(current)}" placeholder="https://script.google.com/macros/s/.../exec" autocapitalize="none"></div>
+      <p id="settingsMsg" class="text-sm hidden"></p>
+      <div class="grid grid-cols-2 gap-2">
+        <button type="button" data-action="testConnection" class="bg-white border border-slate-200 text-slate-700 font-bold rounded-2xl py-3">Test</button>
+        <button type="submit" class="bg-emerald-700 text-white font-bold rounded-2xl py-3 shadow">Save</button>
+      </div>
+      ${CONFIG.API_URL ? `<p class="text-[11px] text-slate-500">A default URL is set inside the code (CONFIG.API_URL). Saving an empty box uses that default.</p>` : ''}
+      ${mode === 'local' ? `
+      <div class="pt-3 mt-2 border-t border-slate-100">
+        <button type="button" data-action="resetLocal" class="w-full text-sm font-bold text-rose-700 bg-rose-50 rounded-2xl py-3">Reset Local Demo Data</button>
+        <p class="text-[11px] text-slate-500 mt-1.5">Removes the demo leads, chats and changes saved on this device and loads fresh sample data.</p>
+      </div>` : ''}
+    </form>`;
+}
+
+function installHelpView() {
+  const ios = isIOS();
+  return `
+    ${modalHeader('Install Ahente', 'Add to your home screen')}
+    <div class="flex-1 overflow-y-auto px-5 py-4 space-y-3 text-sm text-slate-700">
+      <div class="flex items-center gap-3">
+        <img src="${ICON_URL}" alt="" class="w-14 h-14 rounded-2xl shadow">
+        <div><div class="font-bold text-slate-900">Ahente</div><div class="text-xs text-slate-500">Real Estate Team Workspace</div></div>
+      </div>
+      ${ios ? `
+      <ol class="list-decimal pl-5 space-y-1.5">
+        <li>Open this page in <b>Safari</b>.</li>
+        <li>Tap the <b>Share</b> button (square with arrow up).</li>
+        <li>Scroll and tap <b>Add to Home Screen</b>.</li>
+        <li>Tap <b>Add</b>. Ahente now opens like an app.</li>
+      </ol>` : `
+      <ol class="list-decimal pl-5 space-y-1.5">
+        <li>Open this page in <b>Chrome</b>.</li>
+        <li>Tap the <b>three dots</b> menu at the top right.</li>
+        <li>Tap <b>Add to Home screen</b> or <b>Install app</b>.</li>
+        <li>Tap <b>Install</b>. Ahente now opens like an app.</li>
+      </ol>`}
+      <p class="text-[11px] text-slate-500">Tip: the page must be opened from a website link (https), not from a file on your phone.</p>
+    </div>`;
+}
+
+/* ============================== ACTIONS ================================== */
+
+async function loginWith(login, pin) {
+  showLoading('Logging in...');
+  try {
+    const res = await Api.raw('login', { login, pin });
+    if (!res || !res.ok) throw new Error((res && res.error) || 'Login failed.');
+    state.token = res.token;
+    state.user = res.user;
+    saveSession();
+    const boot = await Api.call('bootstrap');
+    applyData(boot.data);
+    state.tab = 'home';
+    state.leadsView = { status: 'All', search: '', agent: 'All' };
+    state.script.propertyId = '';
+    hideLoading();
+    closeModal();
+    render();
+    window.scrollTo({ top: 0 });
+    toast('Welcome, ' + firstName(state.user.name) + '! (' + state.user.role + ')');
+    return true;
+  } catch (err) {
+    hideLoading();
+    const box = $('#loginError');
+    if (box) { box.textContent = err.message; box.classList.remove('hidden'); }
+    toast(err.message, 'error');
+    return false;
+  }
+}
+
+async function logout(silent) {
+  const token = state.token;
+  if (token) { try { await Api.raw('logout', {}, token); } catch (e) { /* offline is fine */ } }
+  clearSession();
+  closeModal();
+  state.user = null;
+  state.token = null;
+  state.data = { properties: [], leads: [], chats: [], announcements: [], agents: [], leaderboard: [] };
+  render();
+  if (!silent) toast('Logged out.');
+}
+
+async function refreshData(showToast) {
+  showLoading('Refreshing...');
+  try {
+    const res = await Api.call('bootstrap');
+    applyData(res.data);
+    hideLoading();
+    renderMain();
+    if (showToast) toast('Data is up to date.');
+  } catch (err) {
+    hideLoading();
+    toast(err.message, 'error');
+  }
+}
+
+function openDeal(id) {
+  const lead = leadById(id);
+  if (!lead) { toast('Lead not found.', 'error'); return; }
+  if (state.chatTimer) { clearInterval(state.chatTimer); state.chatTimer = null; }
+  openModal(dealRoomView(lead), { full: true });
+  state.dealId = id;
+  if (apiMode() === 'sheets') {
+    state.chatTimer = setInterval(() => pollChats(id), CONFIG.CHAT_POLL_MS);
+    pollChats(id);
+  }
+}
+
+function rerenderDeal() {
+  const lead = leadById(state.dealId);
+  if (!lead) { closeModal(); return; }
+  const scroll = $('#dealScroll');
+  const top = scroll ? scroll.scrollTop : 0;
+  const draft = $('#chatInput') ? $('#chatInput').value : '';
+  const id = state.dealId;
+  const timer = state.chatTimer;
+  $('#modalRoot').querySelector('[data-backdrop] > div').innerHTML = dealRoomView(lead);
+  state.dealId = id;
+  state.chatTimer = timer;
+  const s2 = $('#dealScroll');
+  if (s2) s2.scrollTop = top;
+  if ($('#chatInput')) $('#chatInput').value = draft;
+}
+
+function renderThread(scrollToBottom) {
+  const box = $('#chatThread');
+  if (!box || !state.dealId) return;
+  box.innerHTML = chatThreadView(state.dealId);
+  if (scrollToBottom) {
+    const s = $('#dealScroll');
+    if (s) s.scrollTop = s.scrollHeight;
+  }
+}
+
+function mergeChats(leadId, chats) {
+  const before = state.data.chats.filter((c) => c.leadId === leadId).length;
+  state.data.chats = state.data.chats.filter((c) => c.leadId !== leadId).concat(chats || []);
+  return (chats || []).length !== before;
+}
+
+async function pollChats(leadId) {
+  if (state.dealId !== leadId) return;
+  try {
+    const res = await Api.call('getChats', { leadId });
+    if (state.dealId !== leadId) return;
+    if (mergeChats(leadId, res.data.chats)) {
+      const s = $('#dealScroll');
+      const nearBottom = s ? (s.scrollHeight - s.scrollTop - s.clientHeight < 80) : false;
+      renderThread(nearBottom);
+    }
+  } catch (e) { /* ignore polling errors */ }
+}
+
+async function saveLeadPatch(lead, patch, msg) {
+  const payload = Object.assign({}, lead, patch);
+  const res = await mutate('saveLead', payload, msg);
+  if (!res) return;
+  renderMain();
+  if (state.dealId) rerenderDeal();
+}
+
+const Actions = {
+  closeModal: () => closeModal(),
+  tab: (el) => goTab(el.dataset.tab),
+  demoLogin: (el) => {
+    const acc = DEMO_ACCOUNTS[el.dataset.role];
+    loginWith(acc.login, acc.pin);
+  },
+  switchDemo: async (el) => {
+    const acc = DEMO_ACCOUNTS[el.dataset.role];
+    const oldToken = state.token;
+    const ok = await loginWith(acc.login, acc.pin);
+    if (ok && oldToken) { try { await Api.raw('logout', {}, oldToken); } catch (e) { /* ignore */ } }
+  },
+  openMenu: () => openModal(menuView()),
+  openSettings: () => openModal(settingsView()),
+  refreshData: () => { closeModal(); refreshData(true); },
+  logout: () => logout(false),
+  installApp: async () => {
+    if (deferredInstallPrompt) {
+      closeModal();
+      deferredInstallPrompt.prompt();
+      try { await deferredInstallPrompt.userChoice; } catch (e) { /* ignore */ }
+      deferredInstallPrompt = null;
+    } else {
+      openModal(installHelpView());
+    }
+  },
+  statJump: (el) => {
+    state.leadsView.status = el.dataset.status || 'All';
+    goTab('leads');
+  },
+  lbSort: (el) => { state.lbSort = el.dataset.sort; renderMain(); },
+  toggleAnn: () => { state.showAllAnn = !state.showAllAnn; renderMain(); },
+  announcementForm: () => openModal(announcementFormView()),
+  archiveAnn: async (el) => {
+    if (!confirm('Archive this announcement? It will be hidden from the team but stays in the Google Sheet.')) return;
+    const res = await mutate('archiveAnnouncement', { id: el.dataset.id }, 'Announcement archived.');
+    if (res) renderMain();
+  },
+  projChip: (el) => { state.proj.chip = el.dataset.chip; renderMain(); },
+  propertyForm: (el) => openModal(propertyFormView(el.dataset.id ? propertyById(el.dataset.id) : null)),
+  useInCalc: (el) => {
+    const p = propertyById(el.dataset.id);
+    if (!p) return;
+    closeModal();
+    Object.assign(state.calc, { propertyId: p.id, tcp: p.tcp, rf: p.reservationFee, dpPercent: p.dpPercent, dpMonths: p.dpMonths });
+    goTab('compute');
+  },
+  useInScript: (el) => {
+    state.script.propertyId = el.dataset.id;
+    goTab('scripts');
+  },
+  copyCalc: async () => {
+    const ok = await copyText(computationText(computeLoan(state.calc)));
+    toast(ok ? 'Computation copied. I-paste na sa Messenger o Viber.' : 'Copy failed. Long-press to copy manually.', ok ? 'ok' : 'error');
+  },
+  scriptTemplate: (el) => { state.script.template = el.dataset.id; renderMain(); },
+  regenScript: () => {
+    const p = propertyById(state.script.propertyId);
+    const out = $('#scriptOut');
+    if (out && p) out.value = generateScript(state.script.template, p, state.script.clientName);
+    toast('Script reset.');
+  },
+  copyScript: async () => {
+    const out = $('#scriptOut');
+    if (!out) return;
+    const ok = await copyText(plainText(out.value));
+    toast(ok ? 'Script copied. Ready i-paste!' : 'Copy failed. Long-press to copy manually.', ok ? 'ok' : 'error');
+  },
+  leadTab: (el) => { state.leadsView.status = el.dataset.status; renderMain(); },
+  leadForm: (el) => {
+    const lead = el.dataset.id ? leadById(el.dataset.id) : null;
+    if (state.chatTimer) { clearInterval(state.chatTimer); state.chatTimer = null; }
+    state.dealId = null;
+    openModal(leadFormView(lead));
+  },
+  openDeal: (el) => openDeal(el.dataset.id),
+  dealStatus: async (el) => {
+    const lead = leadById(el.dataset.id);
+    const status = el.dataset.status;
+    if (!lead || lead.status === status) return;
+    await saveLeadPatch(lead, { status }, 'Status updated to ' + status + '.');
+    if (status === 'Tripping Scheduled' && !(leadById(lead.id) || {}).trippingDate) toast('Set the tripping date in the Deal Room.');
+  },
+  copyContact: async (el) => {
+    const lead = leadById(el.dataset.id);
+    if (!lead) return;
+    const ok = await copyText(lead.contact);
+    toast(ok ? 'Contact copied.' : 'Copy failed.', ok ? 'ok' : 'error');
+  },
+  testConnection: async () => {
+    const input = $('#modalRoot input[name=url]');
+    const msg = $('#settingsMsg');
+    const url = input ? input.value.trim() : '';
+    msg.classList.remove('hidden');
+    if (!url) { msg.className = 'text-sm text-slate-600'; msg.textContent = 'Empty URL means Local Demo Mode. Nothing to test.'; return; }
+    msg.className = 'text-sm text-slate-600';
+    msg.textContent = 'Testing...';
+    try {
+      const res = await Api.raw('ping', {}, '', url);
+      if (res && res.ok) { msg.className = 'text-sm text-emerald-700 font-semibold'; msg.textContent = 'Connected! The Ahente API is working.'; }
+      else throw new Error((res && res.error) || 'No response.');
+    } catch (err) {
+      msg.className = 'text-sm text-rose-600 font-semibold';
+      msg.textContent = err.message;
+    }
+  },
+  resetLocal: async () => {
+    if (!confirm('Reset all local demo data on this device? Your local leads, chats and edits will be removed.')) return;
+    LocalBackend.reset();
+    closeModal();
+    await logout(true);
+    toast('Local demo data reset.');
+  }
+};
+
+const Inputs = {
+  projSearch: (el) => {
+    state.proj.search = el.value;
+    const list = $('#projList');
+    if (list) list.innerHTML = projectCards();
+  },
+  leadSearch: (el) => {
+    state.leadsView.search = el.value;
+    const list = $('#leadList');
+    if (list) list.innerHTML = leadCards();
+  },
+  calc: (el) => {
+    state.calc[el.dataset.field] = el.value === '' ? '' : num(el.value);
+    const r = $('#calcResults');
+    if (r) r.innerHTML = calcResultsView();
+  },
+  scriptClient: (el) => {
+    state.script.clientName = el.value;
+    const p = propertyById(state.script.propertyId);
+    const out = $('#scriptOut');
+    if (out && p) out.value = generateScript(state.script.template, p, state.script.clientName);
+  }
+};
+
+const Changes = {
+  calcProperty: (el) => {
+    const p = propertyById(el.value);
+    if (p) Object.assign(state.calc, { propertyId: p.id, tcp: p.tcp, rf: p.reservationFee, dpPercent: p.dpPercent, dpMonths: p.dpMonths });
+    else state.calc.propertyId = '';
+    renderMain();
+  },
+  scriptProperty: (el) => { state.script.propertyId = el.value; renderMain(); },
+  leadAgent: (el) => { state.leadsView.agent = el.value; renderMain(); },
+  dealTripDate: async (el) => {
+    const lead = leadById(el.dataset.id);
+    if (!lead) return;
+    const patch = { trippingDate: el.value };
+    if (el.value && (lead.status === 'New Inquiry' || lead.status === 'Qualified')) patch.status = 'Tripping Scheduled';
+    await saveLeadPatch(lead, patch, el.value ? 'Tripping date saved.' : 'Tripping date cleared.');
+  }
+};
+
+const Submits = {
+  login: (form) => {
+    const d = formData(form);
+    loginWith(d.login, d.pin);
+  },
+  property: async (form) => {
+    const d = formData(form);
+    d.highlights = String(d.highlights || '').split('\n').map((x) => x.trim()).filter(Boolean).join(' | ');
+    const res = await mutate('saveProperty', d, d.id ? 'Property updated.' : 'Property added.');
+    if (res) { closeModal(); renderMain(); }
+  },
+  announcement: async (form) => {
+    const d = formData(form);
+    const res = await mutate('postAnnouncement', d, 'Announcement posted to the team.');
+    if (res) { closeModal(); state.tab = 'home'; renderMain(); }
+  },
+  lead: async (form) => {
+    const d = formData(form);
+    if (!isLeader()) delete d.agentId;
+    const res = await mutate('saveLead', d, d.id ? 'Lead updated.' : 'Lead added.');
+    if (res) {
+      closeModal();
+      renderMain();
+      if (res.saved && res.saved.id) openDeal(res.saved.id);
+    }
+  },
+  chat: async (form) => {
+    const d = formData(form);
+    if (!d.message) return;
+    const btn = form.querySelector('button[type=submit]');
+    const input = $('#chatInput');
+    btn.disabled = true;
+    try {
+      const res = await Api.call('postChat', { leadId: d.leadId, message: d.message });
+      mergeChats(d.leadId, res.data.chats);
+      if (input) { input.value = ''; input.style.height = ''; }
+      renderThread(true);
+      const list = $('#leadList');
+      if (list) list.innerHTML = leadCards();
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      btn.disabled = false;
+      if (input) input.focus();
+    }
+  },
+  settings: async (form) => {
+    const url = (formData(form).url || '').trim();
+    if (url && !/^https:\/\/script\.google(usercontent)?\.com\//.test(url)) {
+      const msg = $('#settingsMsg');
+      msg.classList.remove('hidden');
+      msg.className = 'text-sm text-rose-600 font-semibold';
+      msg.textContent = 'This does not look like an Apps Script Web App URL.';
+      return;
+    }
+    const before = apiMode() + '|' + apiUrl();
+    if (url) localStorage.setItem(CONFIG.API_URL_KEY, url); else localStorage.removeItem(CONFIG.API_URL_KEY);
+    const after = apiMode() + '|' + apiUrl();
+    closeModal();
+    if (before !== after) {
+      await logout(true);
+      toast(apiMode() === 'sheets' ? 'Connected to Google Sheets. Please log in.' : 'Back to Local Demo Mode.');
+    } else {
+      toast('Saved.');
+    }
+  }
+};
+
+/* ============================== EVENTS =================================== */
+
+document.addEventListener('click', (e) => {
+  if (e.target.matches('[data-backdrop]')) { closeModal(); return; }
+  const el = e.target.closest('[data-action]');
+  if (!el) return;
+  const fn = Actions[el.dataset.action];
+  if (!fn) return;
+  if (el.tagName === 'A') e.preventDefault();
+  fn(el, e);
+});
+document.addEventListener('input', (e) => {
+  const el = e.target.closest('[data-input]');
+  if (el && Inputs[el.dataset.input]) Inputs[el.dataset.input](el, e);
+  if (e.target.id === 'chatInput') {
+    e.target.style.height = 'auto';
+    e.target.style.height = Math.min(e.target.scrollHeight, 112) + 'px';
+  }
+});
+document.addEventListener('change', (e) => {
+  const el = e.target.closest('[data-change]');
+  if (el && Changes[el.dataset.change]) Changes[el.dataset.change](el, e);
+});
+document.addEventListener('submit', (e) => {
+  const form = e.target.closest('form[data-submit]');
+  if (!form) return;
+  e.preventDefault();
+  const fn = Submits[form.dataset.submit];
+  if (fn) fn(form);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $('#modalRoot').innerHTML) closeModal();
+  if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'chatInput' && window.matchMedia('(pointer: fine)').matches) {
+    e.preventDefault();
+    const form = e.target.closest('form');
+    if (form) form.requestSubmit();
+  }
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && state.user && apiMode() === 'sheets' && !$('#modalRoot').innerHTML) {
+    Api.call('bootstrap').then((res) => { applyData(res.data); renderMain(); }).catch(() => {});
+  }
+});
+
+/* ============================== START ==================================== */
+
+async function start() {
+  setupPWA();
+  const session = loadSession();
+  if (session) {
+    state.token = session.token;
+    state.user = session.user;
+    showLoading('Loading your workspace...');
+    try {
+      const res = await Api.call('bootstrap');
+      applyData(res.data);
+      hideLoading();
+      render();
+      return;
+    } catch (err) {
+      hideLoading();
+      // Session expired, offline or server issue: go back to the login screen.
+      toast(err.message, 'error');
+      clearSession();
+      state.user = null;
+      state.token = null;
+    }
+  }
+  render();
+}
+
+start();
+</script>
+</body>
+</html>

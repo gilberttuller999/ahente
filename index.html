@@ -63,7 +63,7 @@
 
 <script>
 /* ==========================================================================
-   AHENTE - Real Estate Team Workspace  (frontend v1.1, team accounts)
+   AHENTE - Real Estate Team Workspace  (frontend v1.2, projects, model units, calendar)
    --------------------------------------------------------------------------
    CONFIG.API_URL
    Paste your Google Apps Script Web App URL (ends with /exec) below.
@@ -101,7 +101,7 @@ const DEMO_ACCOUNTS = {
 const LEAD_STATUSES = ['New Inquiry', 'Qualified', 'Tripping Scheduled', 'Reserved', 'Closed'];
 const BOOKED_STATUSES = ['Tripping Scheduled', 'Reserved', 'Closed'];
 const PROPERTY_TYPES = ['House and Lot', 'Condo', 'Lot Only'];
-const PROPERTY_STATUSES = ['Available', 'Selling Fast', 'Sold Out'];
+const PROPERTY_STATUSES = ['Available', 'Selling Fast', 'Sold Out', 'Hidden'];
 const FINANCING_TYPES = ['Pag-IBIG', 'Bank', 'Cash'];
 const PRIORITIES = ['Urgent', 'Normal'];
 const ROLES = ['Team Leader', 'Agent'];
@@ -120,21 +120,14 @@ const STATUS_DOT = {
 const PROP_STATUS_STYLE = {
   'Available': 'bg-emerald-50 text-emerald-700',
   'Selling Fast': 'bg-rose-50 text-rose-700',
-  'Sold Out': 'bg-slate-200 text-slate-600'
+  'Sold Out': 'bg-slate-200 text-slate-600',
+  'Hidden': 'bg-slate-800 text-white'
 };
 const FIN_STYLE = {
   'Pag-IBIG': 'bg-emerald-50 text-emerald-700 border-emerald-200',
   'Bank': 'bg-indigo-50 text-indigo-700 border-indigo-200',
   'Cash': 'bg-gold-50 text-gold-700 border-gold-200'
 };
-
-const TEMPLATES = [
-  { id: 'family', label: 'FB Ad for Families' },
-  { id: 'ofw', label: 'FB Ad for OFW Investors' },
-  { id: 'reply', label: 'First Reply to Inquiry' },
-  { id: 'objection', label: 'Price Objection Handler' },
-  { id: 'followup', label: '3-Day Non-Pushy Follow-Up' }
-];
 
 /* ============================== UTILITIES ================================ */
 
@@ -205,6 +198,8 @@ const ICONS = {
   copy: 'M15.666 3.888A2.25 2.25 0 0013.5 2.25h-3c-1.03 0-1.9.693-2.166 1.638m7.332 0c.055.194.084.4.084.612v0a.75.75 0 01-.75.75H9a.75.75 0 01-.75-.75v0c0-.212.03-.418.084-.612m7.332 0c.646.049 1.288.11 1.927.184 1.1.128 1.907 1.077 1.907 2.185V19.5a2.25 2.25 0 01-2.25 2.25H6.75A2.25 2.25 0 014.5 19.5V6.257c0-1.108.806-2.057 1.907-2.185a48.208 48.208 0 011.927-.184',
   search: 'M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z',
   x: 'M6 18L18 6M6 6l12 12',
+  chevronLeft: 'M15.75 19.5L8.25 12l7.5-7.5',
+  chevronRight: 'M8.25 4.5l7.5 7.5-7.5 7.5',
   megaphone: 'M10.34 15.84c-.688-.06-1.386-.09-2.09-.09H7.5a4.5 4.5 0 110-9h.75c.704 0 1.402-.03 2.09-.09m0 9.18c.253.962.584 1.892.985 2.783.247.55.06 1.21-.463 1.511l-.657.38c-.551.318-1.26.117-1.527-.461a20.845 20.845 0 01-1.44-4.282m3.102.069a18.03 18.03 0 01-.59-4.59c0-1.586.205-3.124.59-4.59m0 9.18a23.848 23.848 0 018.835 2.535M10.34 6.66a23.847 23.847 0 008.835-2.535m0 0A23.74 23.74 0 0018.795 3m.38 1.125a23.91 23.91 0 011.014 5.395m-1.014 8.855c-.118.38-.245.754-.38 1.125m.38-1.125a23.91 23.91 0 001.014-5.395m0-3.46c.495.413.811 1.035.811 1.73 0 .695-.316 1.317-.811 1.73m0-3.46a24.347 24.347 0 010 3.46',
   pin: 'M15 10.5a3 3 0 11-6 0 3 3 0 016 0z M19.5 10.5c0 7.142-7.5 11.25-7.5 11.25S4.5 17.642 4.5 10.5a7.5 7.5 0 1115 0z',
   calendar: 'M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5',
@@ -361,7 +356,35 @@ function buildSeed() {
     { id: 'A-002', title: 'Weekend tripping promo', message: 'Libreng shuttle at lunch para sa lahat ng tripping this Saturday and Sunday. Pick-up 8AM. I-book na ang clients ninyo sa Leads tab.', priority: 'Normal', postedById: 'U-001', postedBy: 'Carmela Reyes', active: true, createdAt: ago(26) },
     { id: 'A-003', title: 'New open blocks sa Amaya Lots', message: 'Bukas na ang Block 12 at Block 14. May corner lots pa. First come, first served sa reservation.', priority: 'Normal', postedById: 'U-001', postedBy: 'Carmela Reyes', active: true, createdAt: ago(50) }
   ];
-  return { users, properties, leads, chats, announcements, sessions: {} };
+  const unitStamp = ago(24);
+  const unit = function (id, propertyId, modelName, unitType, lotArea, floorArea, bedrooms, bathrooms, tcp, reservationFee, dpPercent, dpMonths, details, status) {
+    return {
+      id: id, propertyId: propertyId, modelName: modelName, unitType: unitType, lotArea: lotArea, floorArea: floorArea,
+      bedrooms: bedrooms, bathrooms: bathrooms, tcp: tcp, reservationFee: reservationFee, dpPercent: dpPercent,
+      dpMonths: dpMonths, details: details, status: status || 'Available', updatedBy: 'Carmela Reyes', updatedAt: unitStamp
+    };
+  };
+  const units = [
+    unit('M-001', 'P-001', 'Alma Townhouse (Inner)', 'House and Lot', 40, 54, 2, 1, 2450000, 20000, 10, 24, '2-storey inner unit | Provision for 1 carport | Ready for occupancy in 6 months'),
+    unit('M-002', 'P-001', 'Alma Townhouse (End Unit)', 'House and Lot', 52, 60, 3, 2, 2850000, 20000, 10, 24, 'End unit with side garden | 3 bedrooms | Bigger lot area', 'Selling Fast'),
+    unit('M-003', 'P-001', 'Bella Single Attached', 'House and Lot', 80, 72, 3, 2, 3600000, 25000, 10, 24, 'Single attached | 2 toilet and bath | With carport'),
+    unit('M-004', 'P-002', 'Elena Single Attached', 'House and Lot', 100, 85, 3, 2, 4200000, 30000, 15, 36, 'Single attached | Balcony on 2nd floor | Near the clubhouse'),
+    unit('M-005', 'P-002', 'Sofia Single Detached', 'House and Lot', 120, 110, 4, 3, 5350000, 40000, 15, 36, 'Single detached | Maid room | 2 carports'),
+    unit('M-006', 'P-003', 'Studio 22 sqm', 'Condo', 0, 22, 0, 1, 4100000, 50000, 20, 48, 'Studio unit | City view | Good for rental'),
+    unit('M-007', 'P-003', '1BR 28 sqm with Balcony', 'Condo', 0, 28, 1, 1, 5600000, 50000, 20, 48, '1 bedroom with balcony | Rent-ready | Mid floor'),
+    unit('M-008', 'P-003', '2BR 46 sqm', 'Condo', 0, 46, 2, 2, 8900000, 50000, 20, 48, '2 bedrooms | Corner unit | With parking option'),
+    unit('M-009', 'P-004', 'Residential Lot 150 sqm', 'Lot Only', 150, 0, 0, 0, 1200000, 10000, 20, 36, 'Inner lot | Cool climate | Build anytime'),
+    unit('M-010', 'P-004', 'Corner Lot 200 sqm', 'Lot Only', 200, 0, 0, 0, 1750000, 10000, 20, 36, 'Corner lot | Wider frontage | Near the park'),
+    unit('M-011', 'P-005', 'Studio 24 sqm', 'Condo', 0, 24, 0, 1, 3950000, 25000, 15, 36, 'Studio near Mactan airport | Beach club access'),
+    unit('M-012', 'P-005', '1BR 32 sqm', 'Condo', 0, 32, 1, 1, 5250000, 25000, 15, 36, '1 bedroom | Sea view | Good for short-term rental'),
+    unit('M-013', 'P-006', 'Rina Bungalow', 'House and Lot', 100, 45, 2, 1, 3100000, 20000, 10, 24, 'Bungalow | Carport | Ready for occupancy'),
+    unit('M-014', 'P-006', 'Carmen Two-Storey', 'House and Lot', 120, 80, 3, 2, 4250000, 20000, 10, 24, '2-storey | Balcony | Bigger lot'),
+    unit('M-015', 'P-007', 'Inner Lot 100 sqm', 'Lot Only', 100, 0, 0, 0, 980000, 5000, 10, 24, 'Inner lot | Zero interest downpayment', 'Selling Fast'),
+    unit('M-016', 'P-007', 'Corner Lot 140 sqm', 'Lot Only', 140, 0, 0, 0, 1450000, 5000, 10, 24, 'Corner lot | Near the entrance')
+  ];
+  const tripTimes = { 'L-001': '09:00', 'L-003': '10:00', 'L-004': '13:00', 'L-006': '10:30', 'L-007': '09:00', 'L-009': '14:00', 'L-010': '11:00' };
+  leads.forEach(function (l) { l.trippingTime = l.trippingDate ? (tripTimes[l.id] || '09:00') : ''; });
+  return { users, properties, leads, chats, announcements, units, sessions: {} };
 }
 
 /* ====================== LOCAL BACKEND (no Sheet yet) ===================== */
@@ -373,7 +396,11 @@ const LocalBackend = {
       const raw = localStorage.getItem(CONFIG.STORAGE_KEY);
       if (raw) {
         const db = JSON.parse(raw);
-        if (db && Array.isArray(db.users)) { db.sessions = db.sessions || {}; return db; }
+        if (db && Array.isArray(db.users)) {
+          db.sessions = db.sessions || {};
+          if (!Array.isArray(db.units)) { db.units = this.starterUnits(db); this.save(db); }
+          return db;
+        }
       }
     } catch (e) { /* corrupted storage: rebuild */ }
     const db = buildSeed();
@@ -382,6 +409,24 @@ const LocalBackend = {
   },
   save(db) {
     localStorage.setItem(CONFIG.STORAGE_KEY, JSON.stringify(db));
+  },
+  // Older local data had no model units: use sample models for sample projects, else one "Standard Unit".
+  starterUnits(db) {
+    const seed = buildSeed();
+    const out = [];
+    db.properties.forEach((p) => {
+      const sp = seed.properties.find((x) => x.id === p.id);
+      const su = seed.units.filter((u) => u.propertyId === p.id);
+      if (sp && sp.projectName === p.projectName && su.length) { out.push(...su); return; }
+      if (num(p.tcp) > 0) {
+        out.push({
+          id: 'M-' + p.id, propertyId: p.id, modelName: 'Standard Unit', unitType: p.propertyType || 'House and Lot',
+          lotArea: 0, floorArea: 0, bedrooms: 0, bathrooms: 0, tcp: p.tcp, reservationFee: p.reservationFee,
+          dpPercent: p.dpPercent, dpMonths: p.dpMonths, details: '', status: 'Available', updatedBy: 'Ahente', updatedAt: nowIso()
+        });
+      }
+    });
+    return out;
   },
   reset() {
     localStorage.removeItem(CONFIG.STORAGE_KEY);
@@ -432,6 +477,11 @@ const LocalBackend = {
         case 'saveProperty':
           this.requireLeader(user);
           res = { ok: true, saved: this.saveProperty(db, payload, user) };
+          res.data = this.bootstrap(db, user);
+          break;
+        case 'saveUnit':
+          this.requireLeader(user);
+          res = { ok: true, saved: this.saveUnit(db, payload, user) };
           res.data = this.bootstrap(db, user);
           break;
         case 'postAnnouncement':
@@ -507,7 +557,11 @@ const LocalBackend = {
       if (a.priority !== b.priority) return a.priority === 'Urgent' ? -1 : 1;
       return String(b.createdAt).localeCompare(String(a.createdAt));
     });
-    const properties = db.properties.slice().sort((a, b) => String(a.projectName).localeCompare(String(b.projectName)));
+    const properties = db.properties.filter((p) => leader || p.status !== 'Hidden')
+      .sort((a, b) => String(a.projectName).localeCompare(String(b.projectName)));
+    const visibleProject = new Set(properties.map((p) => p.id));
+    const units = (db.units || []).filter((u) => visibleProject.has(u.propertyId) && (leader || u.status !== 'Hidden'))
+      .sort((a, b) => (a.tcp - b.tcp) || String(a.modelName).localeCompare(String(b.modelName)));
     const agents = db.users.filter((u) => u.active).map((u) => this.publicUser(u))
       .sort((a, b) => String(a.name).localeCompare(String(b.name)));
     const team = leader
@@ -518,7 +572,7 @@ const LocalBackend = {
       })
       : [];
     return {
-      user: this.publicUser(user), team, properties, leads, chats, announcements, agents,
+      user: this.publicUser(user), team, properties, units, leads, chats, announcements, agents,
       leaderboard: this.leaderboard(db), serverTime: nowIso(), mode: 'local'
     };
   },
@@ -548,25 +602,55 @@ const LocalBackend = {
     const name = this.clean(p.projectName, 120);
     if (!name) throw new Error('Project name is required.');
     const existing = p.id ? db.properties.find((x) => x.id === p.id) : null;
-    if (p.id && !existing) throw new Error('Property not found.');
-    const tcp = num(p.tcp);
-    if (tcp <= 0) throw new Error('Total Contract Price must be more than zero.');
+    if (p.id && !existing) throw new Error('Project not found.');
     const rec = {
       id: existing ? existing.id : uid('P'),
       projectName: name,
       developer: this.clean(p.developer, 120),
       location: this.clean(p.location, 120),
-      propertyType: PROPERTY_TYPES.includes(p.propertyType) ? p.propertyType : 'House and Lot',
-      tcp,
-      reservationFee: Math.max(num(p.reservationFee), 0),
-      dpPercent: Math.min(Math.max(num(p.dpPercent), 0), 100),
-      dpMonths: Math.max(Math.round(num(p.dpMonths)), 0),
+      propertyType: PROPERTY_TYPES.includes(p.propertyType) ? p.propertyType : (existing ? existing.propertyType : 'House and Lot'),
+      tcp: existing ? existing.tcp : 0,
+      reservationFee: existing ? existing.reservationFee : 0,
+      dpPercent: existing ? existing.dpPercent : 0,
+      dpMonths: existing ? existing.dpMonths : 0,
       highlights: this.clean(p.highlights, 1500),
       status: PROPERTY_STATUSES.includes(p.status) ? p.status : 'Available',
       updatedBy: user.name,
       updatedAt: nowIso()
     };
     if (existing) Object.assign(existing, rec); else db.properties.push(rec);
+    return rec;
+  },
+
+  saveUnit(db, p, user) {
+    const prop = db.properties.find((x) => x.id === p.propertyId);
+    if (!prop) throw new Error('Project not found.');
+    const modelName = this.clean(p.modelName, 120);
+    if (!modelName) throw new Error('Model name is required.');
+    db.units = db.units || [];
+    const existing = p.id ? db.units.find((x) => x.id === p.id) : null;
+    if (p.id && !existing) throw new Error('Model unit not found.');
+    const tcp = num(p.tcp);
+    if (tcp <= 0) throw new Error('Total Contract Price must be more than zero.');
+    const rec = {
+      id: existing ? existing.id : uid('M'),
+      propertyId: prop.id,
+      modelName,
+      unitType: PROPERTY_TYPES.includes(p.unitType) ? p.unitType : 'House and Lot',
+      lotArea: Math.max(num(p.lotArea), 0),
+      floorArea: Math.max(num(p.floorArea), 0),
+      bedrooms: Math.max(Math.round(num(p.bedrooms)), 0),
+      bathrooms: Math.max(Math.round(num(p.bathrooms)), 0),
+      tcp,
+      reservationFee: Math.max(num(p.reservationFee), 0),
+      dpPercent: Math.min(Math.max(num(p.dpPercent), 0), 100),
+      dpMonths: Math.max(Math.round(num(p.dpMonths)), 0),
+      details: this.clean(p.details, 1500),
+      status: PROPERTY_STATUSES.includes(p.status) ? p.status : 'Available',
+      updatedBy: user.name,
+      updatedAt: nowIso()
+    };
+    if (existing) Object.assign(existing, rec); else db.units.push(rec);
     return rec;
   },
 
@@ -604,6 +688,7 @@ const LocalBackend = {
     const prop = db.properties.find((x) => x.id === p.propertyId);
     const status = LEAD_STATUSES.includes(p.status) ? p.status : 'New Inquiry';
     const trip = /^\d{4}-\d{2}-\d{2}$/.test(String(p.trippingDate || '').slice(0, 10)) ? String(p.trippingDate).slice(0, 10) : '';
+    const tripTime = trip && /^\d{2}:\d{2}$/.test(String(p.trippingTime || '').slice(0, 5)) ? String(p.trippingTime).slice(0, 5) : '';
     const now = nowIso();
     const oldStatus = lead ? lead.status : null;
     const oldAgent = lead ? lead.agentId : null;
@@ -616,6 +701,7 @@ const LocalBackend = {
       financing: FINANCING_TYPES.includes(p.financing) ? p.financing : 'Pag-IBIG',
       status,
       trippingDate: trip,
+      trippingTime: tripTime,
       agentId: agent.id,
       agentName: agent.name,
       notes: this.clean(p.notes, 1500),
@@ -779,15 +865,15 @@ const state = {
   user: null,
   token: null,
   tab: 'home',
-  data: { properties: [], leads: [], chats: [], announcements: [], agents: [], leaderboard: [], team: [] },
+  data: { properties: [], units: [], leads: [], chats: [], announcements: [], agents: [], leaderboard: [], team: [] },
   modalLocked: false,
   lastInvite: '',
   lbSort: 'closed',
   showAllAnn: false,
-  proj: { search: '', chip: 'all' },
+  proj: { search: '', chip: 'all', openId: '' },
   leadsView: { status: 'All', search: '', agent: 'All' },
-  calc: { propertyId: '', tcp: 2500000, rf: 20000, dpPercent: 10, dpMonths: 24, pagibigRate: CONFIG.PAGIBIG_RATE, bankRate: CONFIG.BANK_RATE },
-  script: { propertyId: '', template: 'family', clientName: '' },
+  calc: { unitId: '', show: 'both', tcp: 2500000, rf: 20000, dpPercent: 10, dpMonths: 24, pagibigRate: CONFIG.PAGIBIG_RATE, bankRate: CONFIG.BANK_RATE },
+  cal: { month: isoDay(0).slice(0, 7), day: isoDay(0), agent: 'All' },
   dealId: null,
   chatTimer: null
 };
@@ -814,6 +900,7 @@ function applyData(d) {
   if (!d) return;
   state.data = {
     properties: d.properties || [],
+    units: d.units || [],
     leads: d.leads || [],
     chats: d.chats || [],
     announcements: d.announcements || [],
@@ -953,18 +1040,56 @@ function computeLoan(input) {
   };
 }
 
-function propertyLoan(p) {
-  return computeLoan({ tcp: p.tcp, rf: p.reservationFee, dpPercent: p.dpPercent, dpMonths: p.dpMonths, pagibigRate: state.calc.pagibigRate, bankRate: state.calc.bankRate });
+function unitById(id) { return (state.data.units || []).find((u) => u.id === id); }
+function unitsOf(propertyId, includeHidden) {
+  return (state.data.units || []).filter((u) => u.propertyId === propertyId && (includeHidden || u.status !== 'Hidden'));
+}
+function unitLoan(u) {
+  return computeLoan({ tcp: u.tcp, rf: u.reservationFee, dpPercent: u.dpPercent, dpMonths: u.dpMonths, pagibigRate: state.calc.pagibigRate, bankRate: state.calc.bankRate });
+}
+function unitSpecs(u) {
+  const out = [];
+  if (num(u.lotArea) > 0) out.push('Lot ' + num(u.lotArea) + ' sqm');
+  if (num(u.floorArea) > 0) out.push('Floor ' + num(u.floorArea) + ' sqm');
+  if (u.unitType !== 'Lot Only') {
+    if (num(u.bedrooms) > 0) out.push(num(u.bedrooms) + ' BR');
+    else if (u.unitType === 'Condo') out.push('Studio');
+    if (num(u.bathrooms) > 0) out.push(num(u.bathrooms) + ' T&B');
+  }
+  return out;
+}
+function detailsOf(u) {
+  return String(u.details || '').split('|').map((x) => x.trim()).filter(Boolean);
+}
+function fmtTime12(t) {
+  if (!t || !/^\d{2}:\d{2}/.test(t)) return '';
+  const h = Number(t.slice(0, 2));
+  const m = t.slice(3, 5);
+  return (h % 12 || 12) + ':' + m + ' ' + (h >= 12 ? 'PM' : 'AM');
+}
+function shortDate(iso) {
+  const p = String(iso).slice(0, 10).split('-').map(Number);
+  return new Date(p[0], p[1] - 1, p[2]).toLocaleDateString('en-PH', { weekday: 'short', month: 'short', day: 'numeric' });
+}
+function tripSort(a, b) {
+  return (a.trippingDate + (a.trippingTime || '99:99')).localeCompare(b.trippingDate + (b.trippingTime || '99:99'));
 }
 
 function computationText(c) {
-  const p = propertyById(state.calc.propertyId);
+  const u = unitById(state.calc.unitId);
+  const p = u ? propertyById(u.propertyId) : null;
+  const show = state.calc.show;
   const lines = [];
-  lines.push('LOAN COMPUTATION');
+  lines.push('LOAN COMPUTATION' + (show === 'pagibig' ? ' (PAG-IBIG)' : show === 'bank' ? ' (BANK FINANCING)' : ''));
   if (p) {
     lines.push('Project: ' + p.projectName);
     if (p.location) lines.push('Location: ' + p.location);
-    lines.push('Type: ' + p.propertyType);
+  }
+  if (u) {
+    lines.push('Model: ' + u.modelName);
+    lines.push('Type: ' + u.unitType);
+    const specs = unitSpecs(u);
+    if (specs.length) lines.push('Details: ' + specs.join(', '));
   }
   lines.push('');
   lines.push('Total Contract Price: ' + plainPeso(c.tcp));
@@ -973,19 +1098,23 @@ function computationText(c) {
   lines.push('Net Downpayment: ' + plainPeso(c.netDownpayment));
   lines.push('Monthly Equity: ' + plainPeso(c.monthlyEquity) + (c.dpMonths > 0 ? ' for ' + c.dpMonths + ' months' : ' one-time'));
   lines.push('Loanable Amount (' + Math.round((100 - c.dpPercent) * 100) / 100 + ' percent): ' + plainPeso(c.loanable));
-  lines.push('');
-  lines.push('PAG-IBIG HOUSING LOAN at ' + c.pagibigRate + ' percent per year');
-  c.pagibig.forEach((r) => {
-    lines.push(r.years + ' years: ' + plainPeso(r.monthly) + ' per month');
-    lines.push('Required gross income: ' + plainPeso(r.income) + ' per month');
-  });
-  if (c.overPagibigCap) lines.push('Note: Pag-IBIG max loan is PHP 6,000,000. The excess needs bigger downpayment or bank financing.');
-  lines.push('');
-  lines.push('BANK FINANCING at ' + c.bankRate + ' percent per year');
-  c.bank.forEach((r) => {
-    lines.push(r.years + ' years: ' + plainPeso(r.monthly) + ' per month');
-    lines.push('Required gross income: ' + plainPeso(r.income) + ' per month');
-  });
+  if (show !== 'bank') {
+    lines.push('');
+    lines.push('PAG-IBIG HOUSING LOAN at ' + c.pagibigRate + ' percent per year');
+    c.pagibig.forEach((r) => {
+      lines.push(r.years + ' years: ' + plainPeso(r.monthly) + ' per month');
+      lines.push('Required gross income: ' + plainPeso(r.income) + ' per month');
+    });
+    if (c.overPagibigCap) lines.push('Note: Pag-IBIG max loan is PHP 6,000,000. The excess needs bigger downpayment or bank financing.');
+  }
+  if (show !== 'pagibig') {
+    lines.push('');
+    lines.push('BANK FINANCING at ' + c.bankRate + ' percent per year');
+    c.bank.forEach((r) => {
+      lines.push(r.years + ' years: ' + plainPeso(r.monthly) + ' per month');
+      lines.push('Required gross income: ' + plainPeso(r.income) + ' per month');
+    });
+  }
   lines.push('');
   lines.push('Required income is based on the 30 percent rule (amortization should be at most 30 percent of gross monthly income).');
   lines.push('This is an estimate only. Final amounts depend on Pag-IBIG or bank approval and current rates.');
@@ -994,118 +1123,6 @@ function computationText(c) {
     lines.push('Prepared by: ' + state.user.name + (state.user.phone ? ' (' + state.user.phone + ')' : ''));
   }
   return plainText(lines.join('\n'));
-}
-
-/* ============================== SCRIPT GENERATOR ========================= */
-
-function generateScript(templateId, p, clientNameRaw) {
-  if (!p) return '';
-  const c = propertyLoan(p);
-  const name = p.projectName;
-  const loc = p.location || 'a prime location';
-  const tcp = plainPesoWhole(p.tcp);
-  const rf = plainPesoWhole(p.reservationFee);
-  const equity = plainPesoWhole(c.monthlyEquity);
-  const months = p.dpMonths || 0;
-  const dp = p.dpPercent;
-  const type = p.propertyType;
-  const agent = state.user ? state.user.name : 'your agent';
-  const phone = state.user && state.user.phone ? state.user.phone : '';
-  const clientName = String(clientNameRaw || '').trim();
-  const hi = clientName ? 'Hi ' + clientName + '!' : 'Hi po!';
-  const client = clientName || 'po';
-  const hl = highlightsOf(p).slice(0, 4);
-  const bestPagibig = c.pagibig[c.pagibig.length - 1];
-  const amort = plainPesoWhole(bestPagibig ? bestPagibig.monthly : 0);
-  const termsLine = months > 0 ? dp + ' percent downpayment, payable in ' + months + ' months' : dp + ' percent downpayment';
-
-  const scripts = {
-    family: [
-      'Para sa mga magulang na pangarap bigyan ng sariling bahay ang pamilya.',
-      '',
-      'Ilang taon na ba tayong nangungupahan? Isipin mo kung ang renta na binabayaran mo buwan buwan ay napupunta na sa sarili ninyong bahay.',
-      '',
-      'Ipinapakilala ang ' + name + ' sa ' + loc + '.',
-      ...hl,
-      '',
-      type + ' na swak para sa lumalaking pamilya.',
-      'Total Contract Price: ' + tcp,
-      'Reservation Fee: ' + rf + ' lang',
-      'Downpayment: ' + termsLine,
-      'Monthly equity: nasa ' + equity + ' kada buwan',
-      '',
-      'Pwede sa Pag-IBIG at bank financing kaya hindi kailangan ng malaking cash agad.',
-      '',
-      'Gusto mo bang makita mismo ang bahay kasama ang pamilya? May libreng tripping kami tuwing weekend. Mag-message lang dito para ma-reserve ang slot ninyo.',
-      '',
-      agent,
-      'Property Specialist' + (phone ? ' | ' + phone : '')
-    ],
-    ofw: [
-      'Para sa ating mga OFW kabayan na nagsisikap abroad.',
-      '',
-      'Alam namin na bawat sentimo na pinapadala mo ay pinaghirapan mo. Kaya dapat ang ipon mo ay napupunta sa bagay na lalago ang halaga, hindi lang nauubos.',
-      '',
-      name + ' sa ' + loc,
-      type + ' na pwedeng tirahan ng pamilya mo habang nasa abroad ka, o paupahan para may passive income ka pag-uwi.',
-      ...hl,
-      '',
-      'Reservation Fee: ' + rf,
-      'Monthly equity: ' + equity + (months > 0 ? ' for ' + months + ' months' : ''),
-      'Total Contract Price: ' + tcp,
-      '',
-      'Kahit nasa abroad ka, kaya nating ayusin lahat online. May video call tripping, online reservation, at pwedeng mag-SPA ang pamilya mo dito para sa mga papeles.',
-      '',
-      'Mag-message ka lang at ise-send ko ang complete computation at available units. Libre ang consultation.',
-      '',
-      agent,
-      'Property Specialist' + (phone ? ' | ' + phone : '')
-    ],
-    reply: [
-      hi + ' Salamat po sa pag-message tungkol sa ' + name + '. Ako po si ' + agent + ', isa sa mga property specialist ng project.',
-      '',
-      'Para mabigyan ko po kayo ng tamang computation, pwede ko po bang malaman:',
-      '1. Para po ba ito sa sariling tirahan o investment?',
-      '2. Pag-IBIG, bank, o cash po ang balak ninyong financing?',
-      '3. Kailan po kayo free para sa tripping? Libre po ang site visit.',
-      '',
-      'Para may idea na rin po kayo:',
-      'Location: ' + loc,
-      'Total Contract Price: ' + tcp,
-      'Reservation Fee: ' + rf,
-      'Monthly Equity: nasa ' + equity + (months > 0 ? ' for ' + months + ' months' : ''),
-      '',
-      'Salamat po at hintayin ko po ang reply ninyo!'
-    ],
-    objection: [
-      'Naiintindihan ko po ' + client + ', malaking desisyon talaga ang pagbili ng property at tama lang na pag-isipan ninyo nang mabuti.',
-      '',
-      'Pero tingnan po natin ito nang ganito. Ang monthly equity ng ' + name + ' ay nasa ' + equity + (months > 0 ? ' lang sa loob ng ' + months + ' months' : '') + '. Kung ikukumpara po sa renta ngayon na halos ganyan din o mas mataas pa, ang pinagkaiba ay sa inyo na mapupunta ang property sa huli.',
-      '',
-      'Pagkatapos po ng equity, pwede itong i-Pag-IBIG hanggang 30 years para mas magaan, nasa ' + amort + ' kada buwan base sa estimate.',
-      '',
-      'Isa pa po, taon-taon tumataas ang presyo ng property sa ' + loc + '. Ang ' + tcp + ' ngayon ay malamang mas mataas na sa susunod na taon, kaya mas sulit kung ngayon kayo papasok.',
-      '',
-      'Kung gusto po ninyo, gagawan ko kayo ng computation na pasok sa budget ninyo. ' + rf + ' lang po ang kailangan para ma-reserve ang unit habang inaayos natin ang papeles.',
-      '',
-      'Magkano po ang comfortable na monthly budget ninyo para maihanap ko kayo ng best option?'
-    ],
-    followup: [
-      'DAY 1',
-      hi + ' Si ' + agent + ' po ito. Gusto ko lang i-share na may available pa pong units sa ' + name + '. Kung may tanong po kayo, nandito lang po ako. Walang pressure po.',
-      '',
-      'DAY 2',
-      hi + ' Baka po makatulong, ito po ang quick summary ng ' + name + ' sa ' + loc + ':',
-      'Total Contract Price: ' + tcp,
-      'Reservation Fee: ' + rf,
-      'Monthly Equity: ' + equity + (months > 0 ? ' for ' + months + ' months' : ''),
-      'Kung gusto po ninyo ng personalized computation, sabihin lang po ninyo ang budget ninyo at gagawan ko po kayo.',
-      '',
-      'DAY 3',
-      hi + ' Last follow up ko na po muna para hindi po ako makaabala. May tripping po kami this weekend at libre po ang shuttle. Kung gusto po ninyong makita ang actual na unit, i-reserve ko po ang slot ninyo. Kung hindi pa po ngayon ang tamang panahon, okay lang po. Nandito lang po ako kapag ready na kayo. Salamat po!'
-    ]
-  };
-  return plainText((scripts[templateId] || scripts.family).join('\n'));
 }
 
 /* ============================== VIEWS: LOGIN ============================= */
@@ -1170,7 +1187,7 @@ const TABS = [
   { id: 'home', label: 'Home', icon: 'home' },
   { id: 'projects', label: 'Projects', icon: 'building' },
   { id: 'compute', label: 'Compute', icon: 'calculator' },
-  { id: 'scripts', label: 'Scripts', icon: 'script' },
+  { id: 'calendar', label: 'Calendar', icon: 'calendar' },
   { id: 'leads', label: 'Leads', icon: 'users' }
 ];
 
@@ -1208,7 +1225,7 @@ function tabView() {
   switch (state.tab) {
     case 'projects': return projectsView();
     case 'compute': return computeView();
-    case 'scripts': return scriptsView();
+    case 'calendar': return calendarView();
     case 'leads': return leadsView();
     default: return homeView();
   }
@@ -1265,7 +1282,7 @@ function homeView() {
   const scope = isLeader() ? 'Whole team' : 'Your leads';
   const upcoming = state.data.leads
     .filter((l) => l.trippingDate && l.trippingDate >= isoDay(0) && l.status !== 'Closed')
-    .sort((a, b) => a.trippingDate.localeCompare(b.trippingDate))
+    .sort(tripSort)
     .slice(0, 5);
 
   const statCard = (label, value, sub, color, iconName, tab, status) => `
@@ -1342,6 +1359,7 @@ function homeView() {
             <div class="w-12 shrink-0 text-center rounded-xl bg-amber-50 text-amber-800 py-1.5">
               <div class="text-[10px] font-bold uppercase">${esc(new Date(l.trippingDate + 'T00:00:00').toLocaleDateString('en-PH', { month: 'short' }))}</div>
               <div class="text-lg font-extrabold leading-none">${esc(String(Number(l.trippingDate.slice(8, 10))))}</div>
+              ${l.trippingTime ? `<div class="text-[9px] font-bold">${esc(fmtTime12(l.trippingTime))}</div>` : ''}
             </div>
             <div class="flex-1 min-w-0">
               <div class="font-semibold text-sm text-slate-900 truncate">${esc(l.clientName)}</div>
@@ -1349,7 +1367,8 @@ function homeView() {
             </div>
             <span class="text-[10px] font-bold px-2 py-1 rounded-full ${STATUS_STYLE[l.status] || ''}">${esc(l.status)}</span>
           </button>`).join('')}
-      </div>` : `<div class="bg-white rounded-2xl p-4 text-sm text-slate-500 border border-slate-100">Walang naka-schedule na tripping. Mag-book na sa Leads tab.</div>`}
+      </div>` : `<div class="bg-white rounded-2xl p-4 text-sm text-slate-500 border border-slate-100">Walang naka-schedule na tripping. Mag-book na sa Calendar tab.</div>`}
+      <button type="button" data-action="tab" data-tab="calendar" class="w-full text-sm font-semibold text-emerald-700 py-2">Open Calendar</button>
     </div>
 
     <div>
@@ -1397,6 +1416,11 @@ function leaderboardView() {
 
 /* ============================== VIEWS: PROJECTS ========================== */
 
+function projectTypes(p) {
+  const types = unitsOf(p.id).map((u) => u.unitType);
+  return types.length ? Array.from(new Set(types)) : [p.propertyType || 'House and Lot'];
+}
+
 function projectChips() {
   const provinces = Array.from(new Set(state.data.properties.map((p) => province(p.location)))).sort();
   return [{ key: 'all', label: 'All' }]
@@ -1408,26 +1432,32 @@ function filteredProperties() {
   const q = state.proj.search.toLowerCase();
   const chip = state.proj.chip;
   return state.data.properties.filter((p) => {
-    if (chip.startsWith('type:') && p.propertyType !== chip.slice(5)) return false;
+    if (chip.startsWith('type:') && !projectTypes(p).includes(chip.slice(5))) return false;
     if (chip.startsWith('loc:') && province(p.location) !== chip.slice(4)) return false;
     if (!q) return true;
-    return [p.projectName, p.developer, p.location, p.propertyType, p.highlights].join(' ').toLowerCase().includes(q);
+    const models = unitsOf(p.id).map((u) => u.modelName + ' ' + u.unitType).join(' ');
+    return [p.projectName, p.developer, p.location, p.highlights, models].join(' ').toLowerCase().includes(q);
   });
 }
 
 function projectsView() {
+  if (state.proj.openId) {
+    const p = propertyById(state.proj.openId);
+    if (p) return projectDetailView(p);
+    state.proj.openId = '';
+  }
   return `
   <section class="p-4 space-y-3 fade-in">
     <div class="flex items-center justify-between gap-3">
       <div>
-        <h2 class="text-xl font-extrabold text-slate-900 tracking-tight">Property Inventory Vault</h2>
-        <p class="text-xs text-slate-500">${state.data.properties.length} projects</p>
+        <h2 class="text-xl font-extrabold text-slate-900 tracking-tight">Projects</h2>
+        <p class="text-xs text-slate-500">${state.data.properties.length} subdivisions at condo projects</p>
       </div>
-      ${isLeader() ? `<button type="button" data-action="propertyForm" class="shrink-0 inline-flex items-center gap-1 bg-emerald-700 text-white text-sm font-bold rounded-full pl-3 pr-4 py-2.5 shadow active:scale-95">${icon('plus', 'w-4 h-4')} Add</button>` : ''}
+      ${isLeader() ? `<button type="button" data-action="projectForm" class="shrink-0 inline-flex items-center gap-1 bg-emerald-700 text-white text-sm font-bold rounded-full pl-3 pr-4 py-2.5 shadow active:scale-95">${icon('plus', 'w-4 h-4')} Add Project</button>` : ''}
     </div>
     <div class="relative">
       <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">${icon('search')}</span>
-      <input data-input="projSearch" value="${esc(state.proj.search)}" class="field pl-10" placeholder="Search project, developer, location" type="search">
+      <input data-input="projSearch" value="${esc(state.proj.search)}" class="field pl-10" placeholder="Search project, model, location" type="search">
     </div>
     <div class="flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 pb-1">
       ${projectChips().map((c) => `
@@ -1441,59 +1471,123 @@ function projectCards() {
   const list = filteredProperties();
   if (!list.length) return `<div class="sm:col-span-2 bg-white rounded-2xl p-6 text-center text-sm text-slate-500 border border-slate-100">Walang tugmang project. Subukan ang ibang search o filter.</div>`;
   return list.map((p) => {
-    const c = propertyLoan(p);
+    const units = unitsOf(p.id);
+    const prices = units.map((u) => num(u.tcp)).filter((x) => x > 0);
+    const min = prices.length ? Math.min(...prices) : 0;
+    const badge = p.status && p.status !== 'Available'
+      ? `<span class="text-[10px] font-bold uppercase tracking-wide rounded-full px-2 py-0.5 ${PROP_STATUS_STYLE[p.status] || ''}">${esc(p.status)}</span>` : '';
     return `
-    <article class="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden flex flex-col">
+    <button type="button" data-action="openProject" data-id="${esc(p.id)}" class="w-full text-left bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden active:scale-[.99] ${p.status === 'Hidden' ? 'opacity-60' : ''}">
       <div class="h-1.5 bg-gradient-to-r from-emerald-600 via-emerald-500 to-gold-400"></div>
-      <div class="p-4 flex-1 flex flex-col">
-        <div class="flex items-start gap-2">
-          <div class="flex-1 min-w-0">
-            <div class="flex flex-wrap gap-1.5 mb-1.5">
-              <span class="text-[10px] font-bold uppercase tracking-wide bg-slate-100 text-slate-600 rounded-full px-2 py-0.5">${esc(p.propertyType)}</span>
-              <span class="text-[10px] font-bold uppercase tracking-wide rounded-full px-2 py-0.5 ${PROP_STATUS_STYLE[p.status] || PROP_STATUS_STYLE.Available}">${esc(p.status || 'Available')}</span>
-            </div>
-            <h3 class="font-extrabold text-slate-900 leading-snug">${esc(p.projectName)}</h3>
-            <p class="text-xs text-slate-500">by ${esc(p.developer || 'Developer')}</p>
-          </div>
-          ${isLeader() ? `<button type="button" data-action="propertyForm" data-id="${esc(p.id)}" class="w-9 h-9 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center shrink-0" aria-label="Edit">${icon('pencil', 'w-4 h-4')}</button>` : ''}
+      <div class="p-4 flex items-center gap-3">
+        <span class="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">${icon('building', 'w-6 h-6')}</span>
+        <div class="flex-1 min-w-0">
+          ${badge ? `<div class="mb-1">${badge}</div>` : ''}
+          <h3 class="font-extrabold text-slate-900 leading-snug">${esc(p.projectName)}</h3>
+          <p class="text-xs text-slate-500 flex items-center gap-1 truncate">${icon('pin', 'w-3.5 h-3.5 text-emerald-600 shrink-0')}<span class="truncate">${esc(p.location)}</span></p>
+          <p class="text-xs text-slate-600 mt-1.5"><b>${units.length}</b> model${units.length === 1 ? '' : 's'} · ${min ? 'from <b class="text-emerald-800">' + pesoWhole(min) + '</b>' : 'wala pang presyo'}</p>
         </div>
-        <p class="text-xs text-slate-600 flex items-center gap-1 mt-2">${icon('pin', 'w-4 h-4 text-emerald-600')} ${esc(p.location)}</p>
-        <div class="mt-3 rounded-xl bg-emerald-50 p-3">
+        <span class="text-slate-300 shrink-0">${icon('chevronRight', 'w-5 h-5')}</span>
+      </div>
+    </button>`;
+  }).join('');
+}
+
+function projectDetailView(p) {
+  const units = unitsOf(p.id, isLeader());
+  const hl = highlightsOf(p);
+  return `
+  <section class="fade-in">
+    <div class="bg-emerald-900 text-white px-4 pt-3 pb-5">
+      <button type="button" data-action="closeProject" class="inline-flex items-center gap-1 text-sm font-semibold text-emerald-100 py-1">${icon('chevronLeft', 'w-4 h-4')} All Projects</button>
+      <div class="flex items-start gap-2 mt-2">
+        <div class="flex-1 min-w-0">
+          <h2 class="text-2xl font-extrabold leading-tight">${esc(p.projectName)}</h2>
+          ${p.developer ? `<p class="text-sm text-emerald-100/80">by ${esc(p.developer)}</p>` : ''}
+          <p class="text-sm text-emerald-50 flex items-center gap-1 mt-1">${icon('pin', 'w-4 h-4 text-gold-300 shrink-0')} ${esc(p.location)}</p>
+        </div>
+        ${isLeader() ? `<button type="button" data-action="projectForm" data-id="${esc(p.id)}" class="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center shrink-0" aria-label="Edit project">${icon('pencil', 'w-4 h-4')}</button>` : ''}
+      </div>
+      ${hl.length ? `<div class="flex flex-wrap gap-1.5 mt-3">${hl.map((h) => `<span class="text-[11px] font-semibold bg-white/10 text-emerald-50 rounded-full px-2.5 py-1">${esc(h)}</span>`).join('')}</div>` : ''}
+    </div>
+    <div class="p-4 space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 class="font-bold text-slate-900">Model Units <span class="text-slate-400 font-semibold text-sm">(${units.length})</span></h3>
+        ${isLeader() ? `<button type="button" data-action="unitForm" data-project="${esc(p.id)}" class="inline-flex items-center gap-1 bg-emerald-700 text-white text-sm font-bold rounded-full pl-3 pr-4 py-2 shadow active:scale-95">${icon('plus', 'w-4 h-4')} Add Model</button>` : ''}
+      </div>
+      <div class="grid gap-3 sm:grid-cols-2">
+        ${units.length ? units.map(unitCard).join('') : `<div class="sm:col-span-2 bg-white rounded-2xl p-6 text-center text-sm text-slate-500 border border-slate-100">Wala pang model unit dito.${isLeader() ? ' Tap <b>Add Model</b>.' : ''}</div>`}
+      </div>
+    </div>
+  </section>`;
+}
+
+function unitCard(u) {
+  const c = unitLoan(u);
+  const specs = unitSpecs(u);
+  const details = detailsOf(u);
+  return `
+  <article class="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden flex flex-col ${u.status === 'Hidden' ? 'opacity-60' : ''}">
+    <div class="p-4 flex-1 flex flex-col">
+      <div class="flex items-start gap-2">
+        <div class="flex-1 min-w-0">
+          <div class="flex flex-wrap gap-1.5 mb-1">
+            <span class="text-[10px] font-bold uppercase tracking-wide bg-slate-100 text-slate-600 rounded-full px-2 py-0.5">${esc(u.unitType)}</span>
+            ${u.status && u.status !== 'Available' ? `<span class="text-[10px] font-bold uppercase tracking-wide rounded-full px-2 py-0.5 ${PROP_STATUS_STYLE[u.status] || ''}">${esc(u.status)}</span>` : ''}
+          </div>
+          <h4 class="font-extrabold text-slate-900 leading-snug">${esc(u.modelName)}</h4>
+          ${specs.length ? `<p class="text-xs text-slate-500 mt-0.5">${esc(specs.join(' · '))}</p>` : ''}
+        </div>
+        ${isLeader() ? `<button type="button" data-action="unitForm" data-id="${esc(u.id)}" class="w-9 h-9 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center shrink-0" aria-label="Edit model">${icon('pencil', 'w-4 h-4')}</button>` : ''}
+      </div>
+      <div class="mt-3 flex items-end justify-between gap-3 rounded-xl bg-emerald-50 p-3">
+        <div>
           <div class="text-[11px] font-semibold text-emerald-800/70">Total Contract Price</div>
-          <div class="text-xl font-extrabold text-emerald-900">${pesoWhole(p.tcp)}</div>
+          <div class="text-xl font-extrabold text-emerald-900">${pesoWhole(u.tcp)}</div>
         </div>
-        <div class="grid grid-cols-3 gap-2 mt-2 text-center">
-          <div class="rounded-xl bg-slate-50 p-2">
-            <div class="text-[10px] text-slate-500 font-semibold">Reservation</div>
-            <div class="text-sm font-bold text-slate-900">${pesoWhole(p.reservationFee)}</div>
-          </div>
-          <div class="rounded-xl bg-slate-50 p-2">
-            <div class="text-[10px] text-slate-500 font-semibold">Downpayment</div>
-            <div class="text-sm font-bold text-slate-900">${esc(p.dpPercent)}% · ${esc(p.dpMonths)} mos</div>
-          </div>
-          <div class="rounded-xl bg-gold-50 p-2">
-            <div class="text-[10px] text-gold-700 font-semibold">Equity / mo</div>
-            <div class="text-sm font-bold text-gold-800">${pesoWhole(c.monthlyEquity)}</div>
-          </div>
-        </div>
-        ${highlightsOf(p).length ? `
-        <ul class="mt-3 space-y-1">
-          ${highlightsOf(p).map((h) => `<li class="flex items-start gap-1.5 text-xs text-slate-600">${icon('check', 'w-4 h-4 text-emerald-600 shrink-0')}<span>${esc(h)}</span></li>`).join('')}
-        </ul>` : ''}
-        <div class="grid grid-cols-2 gap-2 mt-4 pt-3 border-t border-slate-100 mt-auto">
-          <button type="button" data-action="useInCalc" data-id="${esc(p.id)}" class="inline-flex items-center justify-center gap-1.5 text-sm font-bold text-emerald-800 bg-emerald-50 rounded-xl py-2.5 active:scale-95">${icon('calculator', 'w-4 h-4')} Compute</button>
-          <button type="button" data-action="useInScript" data-id="${esc(p.id)}" class="inline-flex items-center justify-center gap-1.5 text-sm font-bold text-gold-800 bg-gold-50 rounded-xl py-2.5 active:scale-95">${icon('script', 'w-4 h-4')} Scripts</button>
+        <div class="text-right">
+          <div class="text-[11px] font-semibold text-gold-700">Equity / month</div>
+          <div class="text-sm font-extrabold text-gold-800">${pesoWhole(c.monthlyEquity)}</div>
         </div>
       </div>
-    </article>`;
-  }).join('');
+      <div class="grid grid-cols-2 gap-2 mt-2 text-center">
+        <div class="rounded-xl bg-slate-50 p-2">
+          <div class="text-[10px] text-slate-500 font-semibold">Reservation</div>
+          <div class="text-sm font-bold text-slate-900">${pesoWhole(u.reservationFee)}</div>
+        </div>
+        <div class="rounded-xl bg-slate-50 p-2">
+          <div class="text-[10px] text-slate-500 font-semibold">Downpayment</div>
+          <div class="text-sm font-bold text-slate-900">${esc(u.dpPercent)}% · ${esc(u.dpMonths)} mos</div>
+        </div>
+      </div>
+      ${details.length ? `
+      <ul class="mt-3 space-y-1">
+        ${details.map((h) => `<li class="flex items-start gap-1.5 text-xs text-slate-600">${icon('check', 'w-4 h-4 text-emerald-600 shrink-0')}<span>${esc(h)}</span></li>`).join('')}
+      </ul>` : ''}
+      <div class="mt-auto pt-3">
+        <div class="pt-3 border-t border-slate-100">
+          <div class="text-[10px] font-bold uppercase tracking-wide text-slate-400 mb-1.5">Compute monthly amortization</div>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" data-action="computeUnit" data-id="${esc(u.id)}" data-show="pagibig" class="inline-flex items-center justify-center gap-1.5 text-sm font-bold text-white bg-emerald-700 rounded-xl py-2.5 active:scale-95">${icon('calculator', 'w-4 h-4')} Pag-IBIG</button>
+            <button type="button" data-action="computeUnit" data-id="${esc(u.id)}" data-show="bank" class="inline-flex items-center justify-center gap-1.5 text-sm font-bold text-white bg-slate-800 rounded-xl py-2.5 active:scale-95">${icon('calculator', 'w-4 h-4')} Bank</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </article>`;
 }
 
 /* ============================== VIEWS: COMPUTE =========================== */
 
 function computeView() {
   const k = state.calc;
-  const props = state.data.properties;
+  const u = unitById(k.unitId);
+  const p = u ? propertyById(u.propertyId) : null;
+  const groups = state.data.properties.map((pr) => {
+    const us = unitsOf(pr.id);
+    if (!us.length) return '';
+    return `<optgroup label="${esc(pr.projectName)}">${us.map((x) => `<option value="${esc(x.id)}" ${k.unitId === x.id ? 'selected' : ''}>${esc(x.modelName)} (${pesoWhole(x.tcp)})</option>`).join('')}</optgroup>`;
+  }).join('');
   const input = (field, label, value, suffix = '') => `
     <div>
       <label class="label">${label}</label>
@@ -1502,18 +1596,29 @@ function computeView() {
         ${suffix ? `<span class="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">${suffix}</span>` : ''}
       </div>
     </div>`;
+  const showBtn = (val, label) => `<button type="button" data-action="calcShow" data-show="${val}" class="flex-1 rounded-xl py-2.5 text-sm font-bold ${k.show === val ? 'bg-emerald-700 text-white shadow' : 'text-slate-600'}">${label}</button>`;
   return `
   <section class="p-4 space-y-4 fade-in">
     <div>
-      <h2 class="text-xl font-extrabold text-slate-900 tracking-tight">Pag-IBIG and Bank Loan Calculator</h2>
-      <p class="text-xs text-slate-500">Instant computation para sa client mo</p>
+      <h2 class="text-xl font-extrabold text-slate-900 tracking-tight">Loan Calculator</h2>
+      <p class="text-xs text-slate-500">Pag-IBIG at Bank computation para sa client mo</p>
     </div>
+    ${u ? `
+    <div class="bg-emerald-900 text-white rounded-2xl p-4 flex items-center gap-3">
+      <div class="flex-1 min-w-0">
+        <div class="text-[10px] uppercase font-bold tracking-wider text-gold-200">Computing for</div>
+        <div class="font-extrabold truncate">${esc(u.modelName)}</div>
+        <div class="text-xs text-emerald-100 truncate">${esc(p ? p.projectName : '')}</div>
+      </div>
+      ${p ? `<button type="button" data-action="viewProject" data-id="${esc(p.id)}" class="text-xs font-bold bg-white/10 rounded-full px-3 py-2 shrink-0">View Models</button>` : ''}
+    </div>` : ''}
+    <div class="bg-slate-200/70 rounded-2xl p-1 flex gap-1">${showBtn('pagibig', 'Pag-IBIG')}${showBtn('bank', 'Bank')}${showBtn('both', 'Both')}</div>
     <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-100 space-y-3">
       <div>
-        <label class="label">Auto-fill from Inventory Vault</label>
-        <select data-change="calcProperty" class="field">
+        <label class="label">Model unit</label>
+        <select data-change="calcUnit" class="field">
           <option value="">Manual input mode</option>
-          ${props.map((p) => `<option value="${esc(p.id)}" ${k.propertyId === p.id ? 'selected' : ''}>${esc(p.projectName)} (${pesoWhole(p.tcp)})</option>`).join('')}
+          ${groups}
         </select>
       </div>
       <div class="grid grid-cols-2 gap-3">
@@ -1522,7 +1627,7 @@ function computeView() {
         ${input('dpPercent', 'Downpayment', k.dpPercent, '%')}
         ${input('dpMonths', 'Months to Pay DP', k.dpMonths, 'mos')}
       </div>
-      <details class="group">
+      <details>
         <summary class="text-xs font-semibold text-emerald-700 cursor-pointer select-none py-1">Adjust interest rates</summary>
         <div class="grid grid-cols-2 gap-3 mt-2">
           ${input('pagibigRate', 'Pag-IBIG rate', k.pagibigRate, '%')}
@@ -1536,6 +1641,7 @@ function computeView() {
 
 function calcResultsView() {
   const c = computeLoan(state.calc);
+  const show = state.calc.show;
   const box = (label, value, sub, cls) => `
     <div class="rounded-2xl p-3.5 ${cls}">
       <div class="text-[11px] font-semibold opacity-70">${label}</div>
@@ -1566,59 +1672,104 @@ function calcResultsView() {
       ${box('Loanable Amount', peso(c.loanable), (Math.round((100 - c.dpPercent) * 100) / 100) + '% of TCP', 'bg-emerald-50 text-emerald-900')}
       ${box('Total Contract Price', peso(c.tcp), 'Reservation ' + peso(c.rf), 'bg-white border border-slate-100 text-slate-900')}
     </div>
-    ${c.overPagibigCap ? `<div class="text-xs bg-rose-50 text-rose-700 rounded-xl p-3 font-medium">Lampas sa Pag-IBIG max loan na ${pesoWhole(CONFIG.PAGIBIG_MAX_LOAN)}. Kailangan ng mas malaking downpayment o bank financing.</div>` : ''}
-    ${table('Pag-IBIG Housing Loan', c.pagibigRate, c.pagibig, 'bg-emerald-700 text-white')}
-    ${table('Bank Financing', c.bankRate, c.bank, 'bg-slate-800 text-white')}
+    ${show !== 'bank' && c.overPagibigCap ? `<div class="text-xs bg-rose-50 text-rose-700 rounded-xl p-3 font-medium">Lampas sa Pag-IBIG max loan na ${pesoWhole(CONFIG.PAGIBIG_MAX_LOAN)}. Kailangan ng mas malaking downpayment o bank financing.</div>` : ''}
+    ${show !== 'bank' ? table('Pag-IBIG Housing Loan', c.pagibigRate, c.pagibig, 'bg-emerald-700 text-white') : ''}
+    ${show !== 'pagibig' ? table('Bank Financing', c.bankRate, c.bank, 'bg-slate-800 text-white') : ''}
     <p class="text-[11px] text-slate-500 px-1 leading-relaxed">Required Gross Monthly Income uses the 30 percent rule: the monthly amortization should be at most 30 percent of the client's gross income. Estimates only.</p>
     <button type="button" data-action="copyCalc" class="w-full flex items-center justify-center gap-2 bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow-lg shadow-emerald-900/20 active:scale-[.99]">${icon('copy')} Copy Computation</button>
   </div>`;
 }
 
-/* ============================== VIEWS: SCRIPTS =========================== */
+/* ============================== VIEWS: CALENDAR ========================== */
 
-function scriptsView() {
-  const props = state.data.properties;
-  if (!state.script.propertyId && props.length) state.script.propertyId = props[0].id;
-  const p = propertyById(state.script.propertyId);
+function calendarTrips() {
+  return state.data.leads.filter((l) => l.trippingDate &&
+    (!isLeader() || state.cal.agent === 'All' || l.agentId === state.cal.agent));
+}
+
+function tripList(list, showDate) {
+  return `
+  <div class="bg-white rounded-2xl shadow-sm border border-slate-100 divide-y divide-slate-100">
+    ${list.map((l) => `
+      <button type="button" data-action="openDeal" data-id="${esc(l.id)}" class="w-full text-left flex items-center gap-3 p-3.5 active:bg-slate-50">
+        <div class="w-[72px] shrink-0 text-center rounded-xl bg-amber-50 text-amber-800 py-1.5 px-1">
+          ${showDate ? `<div class="text-[10px] font-bold uppercase leading-tight">${esc(shortDate(l.trippingDate))}</div>` : ''}
+          <div class="text-xs font-extrabold">${esc(l.trippingTime ? fmtTime12(l.trippingTime) : 'No time')}</div>
+        </div>
+        <div class="flex-1 min-w-0">
+          <div class="font-semibold text-sm text-slate-900 truncate">${esc(l.clientName)}</div>
+          <div class="text-xs text-slate-500 truncate">${esc(projectNameOf(l))}${isLeader() ? ' · ' + esc(l.agentName) : ''}</div>
+        </div>
+        <span class="text-[10px] font-bold px-2 py-1 rounded-full shrink-0 ${STATUS_STYLE[l.status] || ''}">${esc(l.status)}</span>
+      </button>`).join('')}
+  </div>`;
+}
+
+function calendarView() {
+  const cal = state.cal;
+  const [y, m] = cal.month.split('-').map(Number);
+  const first = new Date(y, m - 1, 1);
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const trips = calendarTrips();
+  const byDay = {};
+  trips.forEach((l) => { (byDay[l.trippingDate] = byDay[l.trippingDate] || []).push(l); });
+  const today = isoDay(0);
+  const cells = [];
+  for (let i = 0; i < first.getDay(); i++) cells.push('<span></span>');
+  for (let d = 1; d <= daysInMonth; d++) {
+    const iso = cal.month + '-' + String(d).padStart(2, '0');
+    const count = (byDay[iso] || []).length;
+    const sel = iso === cal.day;
+    const isToday = iso === today;
+    const past = iso < today;
+    const cls = sel ? 'bg-emerald-700 text-white shadow'
+      : isToday ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-300'
+        : past ? 'text-slate-400' : 'text-slate-700';
+    const dots = count
+      ? `<span class="flex gap-0.5 mt-0.5">${Array.from({ length: Math.min(count, 3) }).map(() => `<span class="w-1.5 h-1.5 rounded-full ${sel ? 'bg-gold-300' : 'bg-amber-500'}"></span>`).join('')}</span>`
+      : '<span class="h-1.5 mt-0.5"></span>';
+    cells.push(`<button type="button" data-action="calDay" data-day="${iso}" class="h-11 rounded-xl flex flex-col items-center justify-center text-sm font-semibold active:scale-95 ${cls}">${d}${dots}</button>`);
+  }
+  const dayList = (byDay[cal.day] || []).slice().sort(tripSort);
+  const upcoming = trips.filter((l) => l.trippingDate >= today && l.status !== 'Closed').sort(tripSort).slice(0, 8);
   return `
   <section class="p-4 space-y-4 fade-in">
+    <div class="flex items-center justify-between gap-3">
+      <div>
+        <h2 class="text-xl font-extrabold text-slate-900 tracking-tight">Tripping Calendar</h2>
+        <p class="text-xs text-slate-500">${isLeader() ? 'Schedule ng buong team' : 'Ang iyong mga tripping'}</p>
+      </div>
+      <button type="button" data-action="scheduleForm" class="shrink-0 inline-flex items-center gap-1 bg-emerald-700 text-white text-sm font-bold rounded-full pl-3 pr-4 py-2.5 shadow active:scale-95">${icon('plus', 'w-4 h-4')} Schedule</button>
+    </div>
+    ${isLeader() ? `
+    <select data-change="calAgent" class="field text-sm">
+      <option value="All">All agents</option>
+      ${state.data.agents.map((a) => `<option value="${esc(a.id)}" ${cal.agent === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}
+    </select>` : ''}
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-100 p-3">
+      <div class="flex items-center justify-between mb-2">
+        <button type="button" data-action="calMonth" data-step="-1" class="w-10 h-10 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center" aria-label="Previous month">${icon('chevronLeft', 'w-5 h-5')}</button>
+        <div class="font-bold text-slate-900">${esc(first.toLocaleDateString('en-PH', { month: 'long', year: 'numeric' }))}</div>
+        <button type="button" data-action="calMonth" data-step="1" class="w-10 h-10 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center" aria-label="Next month">${icon('chevronRight', 'w-5 h-5')}</button>
+      </div>
+      <div class="grid grid-cols-7 text-center text-[10px] font-bold text-slate-400 uppercase mb-1">
+        ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => `<span>${d}</span>`).join('')}
+      </div>
+      <div class="grid grid-cols-7 gap-1">${cells.join('')}</div>
+      <button type="button" data-action="calToday" class="w-full mt-2 text-xs font-bold text-emerald-700 py-1.5">Go to Today</button>
+    </div>
     <div>
-      <h2 class="text-xl font-extrabold text-slate-900 tracking-tight">Sales Script and Ad Generator</h2>
-      <p class="text-xs text-slate-500">Taglish scripts na ready i-paste sa FB, Messenger at Viber</p>
+      <h3 class="font-bold text-slate-900 mb-2">${esc(fmtDate(cal.day))}</h3>
+      ${dayList.length ? tripList(dayList, false) : `
+      <div class="bg-white rounded-2xl p-4 text-sm text-slate-500 border border-slate-100">
+        Walang tripping sa araw na ito.
+        <button type="button" data-action="scheduleForm" data-day="${esc(cal.day)}" class="font-bold text-emerald-700">Mag-schedule dito</button>
+      </div>`}
     </div>
-    <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-100 space-y-3">
-      <div>
-        <label class="label">Property</label>
-        <select data-change="scriptProperty" class="field">
-          ${props.map((x) => `<option value="${esc(x.id)}" ${state.script.propertyId === x.id ? 'selected' : ''}>${esc(x.projectName)}</option>`).join('')}
-        </select>
-      </div>
-      <div>
-        <label class="label">Template</label>
-        <div class="flex flex-wrap gap-2">
-          ${TEMPLATES.map((t) => `
-            <button type="button" data-action="scriptTemplate" data-id="${t.id}" class="text-xs font-semibold rounded-full px-3.5 py-2 border ${state.script.template === t.id ? 'bg-gold-400 text-emerald-950 border-gold-400' : 'bg-white text-slate-600 border-slate-200'}">${t.label}</button>`).join('')}
-        </div>
-      </div>
-      <div>
-        <label class="label">Client name (optional)</label>
-        <input data-input="scriptClient" value="${esc(state.script.clientName)}" class="field" placeholder="e.g. Ma'am Grace">
-      </div>
+    <div>
+      <h3 class="font-bold text-slate-900 mb-2">Upcoming Trippings</h3>
+      ${upcoming.length ? tripList(upcoming, true) : '<div class="bg-white rounded-2xl p-4 text-sm text-slate-500 border border-slate-100">Wala pang naka-schedule na tripping.</div>'}
     </div>
-    ${p ? `
-    <div class="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
-      <div class="px-4 py-3 bg-emerald-900 text-white flex items-center justify-between">
-        <span class="text-sm font-bold">${esc((TEMPLATES.find((t) => t.id === state.script.template) || TEMPLATES[0]).label)}</span>
-        <span class="text-[10px] font-bold uppercase tracking-wide text-emerald-200">Plain text</span>
-      </div>
-      <textarea id="scriptOut" rows="16" class="w-full p-4 text-[15px] leading-relaxed text-slate-800 outline-none resize-y">${esc(generateScript(state.script.template, p, state.script.clientName))}</textarea>
-    </div>
-    <div class="grid grid-cols-3 gap-2">
-      <button type="button" data-action="regenScript" class="col-span-1 flex items-center justify-center gap-1.5 bg-white border border-slate-200 text-slate-700 font-bold rounded-2xl py-3.5 active:scale-[.99]">${icon('refresh', 'w-4 h-4')} Reset</button>
-      <button type="button" data-action="copyScript" class="col-span-2 flex items-center justify-center gap-2 bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow-lg shadow-emerald-900/20 active:scale-[.99]">${icon('copy')} Copy Script</button>
-    </div>
-    <p class="text-[11px] text-slate-500 px-1">Pwede mong i-edit ang text bago i-copy. Walang asterisks, hashtags o markdown symbols kaya malinis pag pinaste.</p>` : `
-    <div class="bg-white rounded-2xl p-6 text-center text-sm text-slate-500 border border-slate-100">Wala pang property sa Inventory Vault.</div>`}
   </section>`;
 }
 
@@ -1690,7 +1841,7 @@ function leadCards() {
           <div class="text-sm text-slate-700 mt-1.5 flex items-center gap-1 truncate">${icon('building', 'w-4 h-4 text-emerald-600 shrink-0')}<span class="truncate">${esc(projectNameOf(l))}</span></div>
           <div class="flex flex-wrap items-center gap-1.5 mt-2">
             <span class="text-[10px] font-bold border rounded-full px-2 py-0.5 ${FIN_STYLE[l.financing] || ''}">${esc(l.financing)}</span>
-            ${l.trippingDate ? `<span class="text-[10px] font-semibold bg-amber-50 text-amber-800 rounded-full px-2 py-0.5 inline-flex items-center gap-1">${icon('calendar', 'w-3 h-3')}${esc(fmtDate(l.trippingDate))}</span>` : ''}
+            ${l.trippingDate ? `<span class="text-[10px] font-semibold bg-amber-50 text-amber-800 rounded-full px-2 py-0.5 inline-flex items-center gap-1">${icon('calendar', 'w-3 h-3')}${esc(fmtDate(l.trippingDate))}${l.trippingTime ? ' ' + esc(fmtTime12(l.trippingTime)) : ''}</span>` : ''}
             <span class="text-[10px] font-semibold bg-slate-100 text-slate-600 rounded-full px-2 py-0.5">Agent: ${esc(l.agentName)}</span>
             ${chatCount ? `<span class="text-[10px] font-semibold bg-sky-50 text-sky-700 rounded-full px-2 py-0.5 inline-flex items-center gap-1">${icon('chat', 'w-3 h-3')}${chatCount}</span>` : ''}
           </div>
@@ -1702,27 +1853,76 @@ function leadCards() {
 
 /* ============================== MODALS =================================== */
 
-function propertyFormView(p) {
-  const v = p || { projectName: '', developer: '', location: '', propertyType: 'House and Lot', tcp: '', reservationFee: '', dpPercent: 10, dpMonths: 24, highlights: '', status: 'Available' };
+function statusOptions(current) {
+  return PROPERTY_STATUSES.map((t) => `<option value="${t}" ${current === t ? 'selected' : ''}>${t === 'Hidden' ? 'Hidden (hindi makikita ng agents)' : t}</option>`).join('');
+}
+
+function projectFormView(p) {
+  const v = p || { projectName: '', developer: '', location: '', highlights: '', status: 'Available' };
   return `
-    ${modalHeader(p ? 'Edit Property' : 'Add Property', 'Inventory Vault')}
-    <form data-submit="property" class="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+    ${modalHeader(p ? 'Edit Project' : 'Add Project', 'Subdivision o condo project')}
+    <form data-submit="project" class="flex-1 overflow-y-auto px-5 py-4 space-y-3">
       <input type="hidden" name="id" value="${esc(p ? p.id : '')}">
-      <div><label class="label">Project Name</label><input name="projectName" class="field" required value="${esc(v.projectName)}" placeholder="e.g. Verdana Heights"></div>
-      <div><label class="label">Developer</label><input name="developer" class="field" value="${esc(v.developer)}" placeholder="e.g. Sampaguita Land Inc."></div>
-      <div><label class="label">Location (City, Province)</label><input name="location" class="field" required value="${esc(v.location)}" placeholder="e.g. General Trias, Cavite"></div>
+      <div><label class="label">Project Name</label><input name="projectName" class="field" required maxlength="120" value="${esc(v.projectName)}" placeholder="e.g. Verdana Heights Trece"></div>
+      <div><label class="label">Developer</label><input name="developer" class="field" maxlength="120" value="${esc(v.developer)}" placeholder="e.g. Sampaguita Land Inc."></div>
+      <div><label class="label">Location (City, Province)</label><input name="location" class="field" required maxlength="120" value="${esc(v.location)}" placeholder="e.g. General Trias, Cavite"></div>
+      <div><label class="label">Status</label><select name="status" class="field">${statusOptions(v.status || 'Available')}</select></div>
+      <div><label class="label">Amenities and highlights (one per line)</label><textarea name="highlights" rows="4" class="field" placeholder="Clubhouse and pool&#10;Near CALAX exit&#10;Pag-IBIG accredited">${esc(highlightsOf(v).join('\n'))}</textarea></div>
+      <p class="text-[11px] text-slate-500">Ang presyo ay nasa bawat model unit. Pagkatapos i-save, buksan ang project at i-tap ang Add Model.</p>
+      <button type="submit" class="w-full bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow active:scale-[.99]">${p ? 'Save Changes' : 'Add Project'}</button>
+    </form>`;
+}
+
+function unitFormView(u, projectId) {
+  const pid = u ? u.propertyId : projectId;
+  const p = propertyById(pid);
+  const v = u || { modelName: '', unitType: 'House and Lot', lotArea: '', floorArea: '', bedrooms: '', bathrooms: '', tcp: '', reservationFee: '', dpPercent: 10, dpMonths: 24, details: '', status: 'Available' };
+  const numField = (name, label, value, extra = '') => `<div><label class="label">${label}</label><input name="${name}" type="number" inputmode="decimal" min="0" step="any" class="field" value="${esc(value === 0 && !u ? '' : value)}" ${extra}></div>`;
+  return `
+    ${modalHeader(u ? 'Edit Model Unit' : 'Add Model Unit', p ? p.projectName : '')}
+    <form data-submit="unit" class="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+      <input type="hidden" name="id" value="${esc(u ? u.id : '')}">
+      <input type="hidden" name="propertyId" value="${esc(pid || '')}">
+      <div><label class="label">Model Name</label><input name="modelName" class="field" required maxlength="120" value="${esc(v.modelName)}" placeholder="e.g. Alma Townhouse (End Unit)"></div>
       <div class="grid grid-cols-2 gap-3">
-        <div><label class="label">Property Type</label><select name="propertyType" class="field">${PROPERTY_TYPES.map((t) => `<option ${v.propertyType === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-        <div><label class="label">Status</label><select name="status" class="field">${PROPERTY_STATUSES.map((t) => `<option ${v.status === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+        <div><label class="label">Type</label><select name="unitType" class="field">${PROPERTY_TYPES.map((t) => `<option ${v.unitType === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+        <div><label class="label">Status</label><select name="status" class="field">${statusOptions(v.status || 'Available')}</select></div>
       </div>
       <div class="grid grid-cols-2 gap-3">
-        <div><label class="label">Total Contract Price (PHP)</label><input name="tcp" type="number" inputmode="decimal" min="1" step="any" required class="field" value="${esc(v.tcp)}"></div>
-        <div><label class="label">Reservation Fee (PHP)</label><input name="reservationFee" type="number" inputmode="decimal" min="0" step="any" class="field" value="${esc(v.reservationFee)}"></div>
-        <div><label class="label">Downpayment (%)</label><input name="dpPercent" type="number" inputmode="decimal" min="0" max="100" step="any" class="field" value="${esc(v.dpPercent)}"></div>
-        <div><label class="label">Months to Pay DP</label><input name="dpMonths" type="number" inputmode="numeric" min="0" step="1" class="field" value="${esc(v.dpMonths)}"></div>
+        ${numField('lotArea', 'Lot Area (sqm)', v.lotArea)}
+        ${numField('floorArea', 'Floor Area (sqm)', v.floorArea)}
+        ${numField('bedrooms', 'Bedrooms', v.bedrooms, 'step="1"')}
+        ${numField('bathrooms', 'Toilet and Bath', v.bathrooms, 'step="1"')}
       </div>
-      <div><label class="label">Key Highlights (one per line)</label><textarea name="highlights" rows="4" class="field" placeholder="3 bedrooms&#10;Near CALAX exit&#10;Pag-IBIG accredited">${esc(highlightsOf(v).join('\n'))}</textarea></div>
-      <button type="submit" class="w-full bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow active:scale-[.99]">${p ? 'Save Changes' : 'Add Property'}</button>
+      <div class="grid grid-cols-2 gap-3">
+        ${numField('tcp', 'Total Contract Price (PHP)', v.tcp, 'required min="1"')}
+        ${numField('reservationFee', 'Reservation Fee (PHP)', v.reservationFee)}
+        ${numField('dpPercent', 'Downpayment (%)', v.dpPercent, 'max="100"')}
+        ${numField('dpMonths', 'Months to Pay DP', v.dpMonths, 'step="1"')}
+      </div>
+      <div><label class="label">Details (one per line)</label><textarea name="details" rows="3" class="field" placeholder="End unit with side garden&#10;Provision for carport">${esc(detailsOf(v).join('\n'))}</textarea></div>
+      <button type="submit" class="w-full bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow active:scale-[.99]">${u ? 'Save Changes' : 'Add Model Unit'}</button>
+    </form>`;
+}
+
+function scheduleFormView(day) {
+  const leads = state.data.leads.filter((l) => l.status !== 'Closed').sort((a, b) => a.clientName.localeCompare(b.clientName));
+  return `
+    ${modalHeader('Schedule Tripping', 'Pumili ng client, petsa at oras')}
+    <form data-submit="schedule" class="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+      <div>
+        <label class="label">Client</label>
+        <select name="leadId" class="field" required>
+          <option value="">Pumili ng client...</option>
+          ${leads.map((l) => `<option value="${esc(l.id)}">${esc(l.clientName)} (${esc(projectNameOf(l))})${isLeader() ? ' · ' + esc(firstName(l.agentName)) : ''}</option>`).join('')}
+        </select>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="label">Date</label><input name="trippingDate" type="date" class="field" required value="${esc(day || isoDay(1))}"></div>
+        <div><label class="label">Time</label><input name="trippingTime" type="time" class="field" value="09:00"></div>
+      </div>
+      <button type="submit" class="w-full bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow active:scale-[.99]">Save Schedule</button>
+      <button type="button" data-action="leadForm" class="w-full text-sm font-semibold text-emerald-700 py-2">Bagong client? Add Lead muna</button>
     </form>`;
 }
 
@@ -1747,7 +1947,7 @@ function announcementFormView() {
 }
 
 function leadFormView(l) {
-  const v = l || { clientName: '', contact: '', propertyId: '', financing: 'Pag-IBIG', status: 'New Inquiry', trippingDate: '', agentId: state.user.id, notes: '' };
+  const v = l || { clientName: '', contact: '', propertyId: '', financing: 'Pag-IBIG', status: 'New Inquiry', trippingDate: '', trippingTime: '', agentId: state.user.id, notes: '' };
   return `
     ${modalHeader(l ? 'Edit Lead' : 'Add Lead', l ? l.clientName : 'Bagong client sa pipeline')}
     <form data-submit="lead" class="flex-1 overflow-y-auto px-5 py-4 space-y-3">
@@ -1765,7 +1965,10 @@ function leadFormView(l) {
         <div><label class="label">Financing Type</label><select name="financing" class="field">${FINANCING_TYPES.map((f) => `<option ${v.financing === f ? 'selected' : ''}>${f}</option>`).join('')}</select></div>
         <div><label class="label">Status</label><select name="status" class="field">${LEAD_STATUSES.map((s) => `<option ${v.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
       </div>
-      <div><label class="label">Tripping Date</label><input name="trippingDate" type="date" class="field" value="${esc(v.trippingDate)}"></div>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="label">Tripping Date</label><input name="trippingDate" type="date" class="field" value="${esc(v.trippingDate)}"></div>
+        <div><label class="label">Tripping Time</label><input name="trippingTime" type="time" class="field" value="${esc(v.trippingTime || '')}"></div>
+      </div>
       ${isLeader() ? `
       <div>
         <label class="label">Assigned Agent</label>
@@ -1796,19 +1999,20 @@ function dealRoomView(l) {
     <div id="dealScroll" class="flex-1 overflow-y-auto bg-slate-50">
       <div class="p-4 space-y-3">
         <div class="bg-white rounded-2xl p-4 border border-slate-100 grid grid-cols-2 gap-x-3 gap-y-2.5 text-sm">
-          <div class="col-span-2"><div class="text-[10px] font-bold uppercase text-slate-400">Preferred Project</div><div class="font-semibold text-slate-900">${esc(projectNameOf(l))}${p ? ` <span class="text-xs font-normal text-slate-500">· ${esc(p.location)} · ${pesoWhole(p.tcp)}</span>` : ''}</div></div>
+          <div class="col-span-2"><div class="text-[10px] font-bold uppercase text-slate-400">Preferred Project</div><div class="font-semibold text-slate-900">${esc(projectNameOf(l))}${p ? ` <span class="text-xs font-normal text-slate-500">· ${esc(p.location)}</span>` : ''}</div></div>
           <div><div class="text-[10px] font-bold uppercase text-slate-400">Contact</div><div class="font-semibold text-slate-900 break-words">${esc(contact || 'None')}</div></div>
           <div><div class="text-[10px] font-bold uppercase text-slate-400">Financing</div><div><span class="text-[11px] font-bold border rounded-full px-2 py-0.5 ${FIN_STYLE[l.financing] || ''}">${esc(l.financing)}</span></div></div>
           <div><div class="text-[10px] font-bold uppercase text-slate-400">Assigned Agent</div><div class="font-semibold text-slate-900">${esc(l.agentName)}</div></div>
           <div>
             <div class="text-[10px] font-bold uppercase text-slate-400">Tripping Date</div>
             <input type="date" data-change="dealTripDate" data-id="${esc(l.id)}" value="${esc(l.trippingDate)}" class="mt-0.5 w-full text-sm font-semibold border border-slate-200 rounded-lg px-2 py-1.5">
+            <input type="time" data-change="dealTripTime" data-id="${esc(l.id)}" value="${esc(l.trippingTime || '')}" ${l.trippingDate ? '' : 'disabled'} class="mt-1 w-full text-sm font-semibold border border-slate-200 rounded-lg px-2 py-1.5 disabled:bg-slate-50 disabled:text-slate-300" aria-label="Tripping time">
           </div>
           ${l.notes ? `<div class="col-span-2"><div class="text-[10px] font-bold uppercase text-slate-400">Notes</div><div class="text-slate-700 whitespace-pre-line">${esc(l.notes)}</div></div>` : ''}
           <div class="col-span-2 flex gap-2 pt-1">
             ${callable ? `<a href="tel:${esc(phoneDigits)}" class="flex-1 inline-flex items-center justify-center gap-1.5 text-sm font-bold text-emerald-800 bg-emerald-50 rounded-xl py-2.5">${icon('phone', 'w-4 h-4')} Call</a>` : ''}
             ${contact ? `<button type="button" data-action="copyContact" data-id="${esc(l.id)}" class="flex-1 inline-flex items-center justify-center gap-1.5 text-sm font-bold text-slate-700 bg-slate-100 rounded-xl py-2.5">${icon('copy', 'w-4 h-4')} Copy Contact</button>` : ''}
-            ${p ? `<button type="button" data-action="useInCalc" data-id="${esc(p.id)}" class="flex-1 inline-flex items-center justify-center gap-1.5 text-sm font-bold text-gold-800 bg-gold-50 rounded-xl py-2.5">${icon('calculator', 'w-4 h-4')} Compute</button>` : ''}
+            ${p ? `<button type="button" data-action="viewProject" data-id="${esc(p.id)}" class="flex-1 inline-flex items-center justify-center gap-1.5 text-sm font-bold text-gold-800 bg-gold-50 rounded-xl py-2.5">${icon('building', 'w-4 h-4')} Models</button>` : ''}
           </div>
         </div>
 
@@ -2124,7 +2328,7 @@ async function loginWith(login, pin) {
     applyData(boot.data);
     state.tab = 'home';
     state.leadsView = { status: 'All', search: '', agent: 'All' };
-    state.script.propertyId = '';
+    state.proj.openId = '';
     hideLoading();
     closeModal(true);
     render();
@@ -2277,6 +2481,7 @@ const Actions = {
     }
   },
   statJump: (el) => {
+    if (el.dataset.status === 'Tripping Scheduled') { state.cal.day = isoDay(0); state.cal.month = isoDay(0).slice(0, 7); goTab('calendar'); return; }
     state.leadsView.status = el.dataset.status || 'All';
     goTab('leads');
   },
@@ -2289,35 +2494,36 @@ const Actions = {
     if (res) renderMain();
   },
   projChip: (el) => { state.proj.chip = el.dataset.chip; renderMain(); },
-  propertyForm: (el) => openModal(propertyFormView(el.dataset.id ? propertyById(el.dataset.id) : null)),
-  useInCalc: (el) => {
-    const p = propertyById(el.dataset.id);
-    if (!p) return;
+  projectForm: (el) => openModal(projectFormView(el.dataset.id ? propertyById(el.dataset.id) : null)),
+  unitForm: (el) => openModal(unitFormView(el.dataset.id ? unitById(el.dataset.id) : null, el.dataset.project || state.proj.openId)),
+  openProject: (el) => { state.proj.openId = el.dataset.id; renderMain(); window.scrollTo({ top: 0 }); },
+  closeProject: () => { state.proj.openId = ''; renderMain(); window.scrollTo({ top: 0 }); },
+  viewProject: (el) => {
     closeModal();
-    Object.assign(state.calc, { propertyId: p.id, tcp: p.tcp, rf: p.reservationFee, dpPercent: p.dpPercent, dpMonths: p.dpMonths });
+    state.proj.openId = el.dataset.id;
+    goTab('projects');
+  },
+  computeUnit: (el) => {
+    const u = unitById(el.dataset.id);
+    if (!u) return;
+    Object.assign(state.calc, { unitId: u.id, show: el.dataset.show || 'both', tcp: u.tcp, rf: u.reservationFee, dpPercent: u.dpPercent, dpMonths: u.dpMonths });
     goTab('compute');
   },
-  useInScript: (el) => {
-    state.script.propertyId = el.dataset.id;
-    goTab('scripts');
-  },
+  calcShow: (el) => { state.calc.show = el.dataset.show; renderMain(); },
   copyCalc: async () => {
     const ok = await copyText(computationText(computeLoan(state.calc)));
     toast(ok ? 'Computation copied. I-paste na sa Messenger o Viber.' : 'Copy failed. Long-press to copy manually.', ok ? 'ok' : 'error');
   },
-  scriptTemplate: (el) => { state.script.template = el.dataset.id; renderMain(); },
-  regenScript: () => {
-    const p = propertyById(state.script.propertyId);
-    const out = $('#scriptOut');
-    if (out && p) out.value = generateScript(state.script.template, p, state.script.clientName);
-    toast('Script reset.');
+  calDay: (el) => { state.cal.day = el.dataset.day; renderMain(); },
+  calMonth: (el) => {
+    const [y, m] = state.cal.month.split('-').map(Number);
+    const d = new Date(y, m - 1 + Number(el.dataset.step), 1);
+    state.cal.month = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+    state.cal.day = state.cal.month + '-01';
+    renderMain();
   },
-  copyScript: async () => {
-    const out = $('#scriptOut');
-    if (!out) return;
-    const ok = await copyText(plainText(out.value));
-    toast(ok ? 'Script copied. Ready i-paste!' : 'Copy failed. Long-press to copy manually.', ok ? 'ok' : 'error');
-  },
+  calToday: () => { state.cal.day = isoDay(0); state.cal.month = isoDay(0).slice(0, 7); renderMain(); },
+  scheduleForm: (el) => openModal(scheduleFormView(el.dataset.day || state.cal.day)),
   leadTab: (el) => { state.leadsView.status = el.dataset.status; renderMain(); },
   leadForm: (el) => {
     const lead = el.dataset.id ? leadById(el.dataset.id) : null;
@@ -2381,23 +2587,23 @@ const Inputs = {
     const r = $('#calcResults');
     if (r) r.innerHTML = calcResultsView();
   },
-  scriptClient: (el) => {
-    state.script.clientName = el.value;
-    const p = propertyById(state.script.propertyId);
-    const out = $('#scriptOut');
-    if (out && p) out.value = generateScript(state.script.template, p, state.script.clientName);
-  }
+
 };
 
 const Changes = {
-  calcProperty: (el) => {
-    const p = propertyById(el.value);
-    if (p) Object.assign(state.calc, { propertyId: p.id, tcp: p.tcp, rf: p.reservationFee, dpPercent: p.dpPercent, dpMonths: p.dpMonths });
-    else state.calc.propertyId = '';
+  calcUnit: (el) => {
+    const u = unitById(el.value);
+    if (u) Object.assign(state.calc, { unitId: u.id, tcp: u.tcp, rf: u.reservationFee, dpPercent: u.dpPercent, dpMonths: u.dpMonths });
+    else state.calc.unitId = '';
     renderMain();
   },
-  scriptProperty: (el) => { state.script.propertyId = el.value; renderMain(); },
   leadAgent: (el) => { state.leadsView.agent = el.value; renderMain(); },
+  calAgent: (el) => { state.cal.agent = el.value; renderMain(); },
+  dealTripTime: async (el) => {
+    const lead = leadById(el.dataset.id);
+    if (!lead || !lead.trippingDate) return;
+    await saveLeadPatch(lead, { trippingTime: el.value }, el.value ? 'Tripping time saved.' : 'Tripping time cleared.');
+  },
   dealTripDate: async (el) => {
     const lead = leadById(el.dataset.id);
     if (!lead) return;
@@ -2426,11 +2632,36 @@ const Submits = {
     const d = formData(form);
     loginWith(d.login, d.pin);
   },
-  property: async (form) => {
+  project: async (form) => {
     const d = formData(form);
     d.highlights = String(d.highlights || '').split('\n').map((x) => x.trim()).filter(Boolean).join(' | ');
-    const res = await mutate('saveProperty', d, d.id ? 'Property updated.' : 'Property added.');
-    if (res) { closeModal(); renderMain(); }
+    const res = await mutate('saveProperty', d, d.id ? 'Project updated.' : 'Project added. Add its model units next.');
+    if (!res) return;
+    closeModal();
+    if (!d.id && res.saved) state.proj.openId = res.saved.id;
+    renderMain();
+  },
+  unit: async (form) => {
+    const d = formData(form);
+    d.details = String(d.details || '').split('\n').map((x) => x.trim()).filter(Boolean).join(' | ');
+    const res = await mutate('saveUnit', d, d.id ? 'Model unit updated.' : 'Model unit added.');
+    if (!res) return;
+    closeModal();
+    state.proj.openId = d.propertyId;
+    renderMain();
+  },
+  schedule: async (form) => {
+    const d = formData(form);
+    const lead = leadById(d.leadId);
+    if (!lead) { toast('Pumili ng client.', 'error'); return; }
+    const patch = { trippingDate: d.trippingDate, trippingTime: d.trippingTime };
+    if (lead.status === 'New Inquiry' || lead.status === 'Qualified') patch.status = 'Tripping Scheduled';
+    const res = await mutate('saveLead', Object.assign({}, lead, patch), 'Tripping scheduled.');
+    if (!res) return;
+    closeModal();
+    state.cal.day = d.trippingDate;
+    state.cal.month = d.trippingDate.slice(0, 7);
+    renderMain();
   },
   announcement: async (form) => {
     const d = formData(form);

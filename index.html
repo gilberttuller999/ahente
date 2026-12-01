@@ -63,7 +63,7 @@
 
 <script>
 /* ==========================================================================
-   AHENTE - Real Estate Team Workspace  (frontend v1.0)
+   AHENTE - Real Estate Team Workspace  (frontend v1.1, team accounts)
    --------------------------------------------------------------------------
    CONFIG.API_URL
    Paste your Google Apps Script Web App URL (ends with /exec) below.
@@ -83,8 +83,15 @@ const CONFIG = {
   PAGIBIG_TERMS: [10, 15, 20, 25, 30],
   BANK_TERMS: [5, 10, 15, 20],
   INCOME_RULE: 0.30,
-  PAGIBIG_MAX_LOAN: 6000000
+  PAGIBIG_MAX_LOAN: 6000000,
+  // 'auto' = show the 1-click demo buttons only in Local Demo Mode.
+  // true = always show them. false = never show them.
+  SHOW_DEMO: 'auto'
 };
+
+function demoVisible() {
+  return CONFIG.SHOW_DEMO === true || (CONFIG.SHOW_DEMO === 'auto' && apiMode() === 'local');
+}
 
 const DEMO_ACCOUNTS = {
   leader: { login: 'TL-001', pin: '1234' },
@@ -97,6 +104,7 @@ const PROPERTY_TYPES = ['House and Lot', 'Condo', 'Lot Only'];
 const PROPERTY_STATUSES = ['Available', 'Selling Fast', 'Sold Out'];
 const FINANCING_TYPES = ['Pag-IBIG', 'Bank', 'Cash'];
 const PRIORITIES = ['Urgent', 'Normal'];
+const ROLES = ['Team Leader', 'Agent'];
 
 const STATUS_STYLE = {
   'New Inquiry': 'bg-sky-100 text-sky-800',
@@ -140,6 +148,8 @@ const plainPesoWhole = (n) => 'PHP ' + Math.round(num(n)).toLocaleString('en-PH'
 const uid = (p) => p + '-' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 5).toUpperCase();
 const nowIso = () => new Date().toISOString();
 const firstName = (name) => String(name || '').split(' ')[0];
+const toBool = (v, fallback) => (v === undefined || v === null || v === '') ? fallback : (v === true || String(v).toLowerCase() === 'true' || v === 'on');
+const isWeakPin = (pin) => /^(\d)\1+$/.test(pin) || '01234567890'.includes(pin) || '09876543210'.includes(pin);
 const initials = (name) => String(name || '?').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
 
 function isoDay(offset = 0) {
@@ -377,7 +387,23 @@ const LocalBackend = {
     localStorage.removeItem(CONFIG.STORAGE_KEY);
   },
   publicUser(u) {
-    return { id: u.id, name: u.name, email: u.email, agentCode: u.agentCode, role: u.role, phone: u.phone };
+    return { id: u.id, name: u.name, email: u.email, agentCode: u.agentCode, role: u.role, phone: u.phone, mustChangePin: !!u.mustChangePin };
+  },
+  teamUser(u) {
+    return {
+      id: u.id, name: u.name, email: u.email, agentCode: u.agentCode, role: u.role, phone: u.phone,
+      active: !!u.active, mustChangePin: !!u.mustChangePin, createdAt: u.createdAt
+    };
+  },
+  randomPin() {
+    let pin = '';
+    do { pin = String(Math.floor(100000 + Math.random() * 900000)); } while (isWeakPin(pin));
+    return pin;
+  },
+  killSessions(db, userId, keepToken) {
+    Object.keys(db.sessions).forEach((t) => {
+      if (t !== keepToken && db.sessions[t] === userId) delete db.sessions[t];
+    });
   },
   isLeader(u) { return u && u.role === 'Team Leader'; },
   requireLeader(u) { if (!this.isLeader(u)) throw new Error('Only Team Leaders can do this.'); },
@@ -427,6 +453,26 @@ const LocalBackend = {
           res = { ok: true, saved, data: { chats: this.chatsForLead(db, user, saved.leadId) } };
           break;
         }
+        case 'saveUser': {
+          this.requireLeader(user);
+          const r = this.saveUser(db, payload, user);
+          res = { ok: true, saved: r.user, tempPin: r.tempPin, data: this.bootstrap(db, user) };
+          break;
+        }
+        case 'resetPin': {
+          this.requireLeader(user);
+          const r = this.resetPin(db, payload, user);
+          res = { ok: true, saved: r.user, tempPin: r.tempPin, data: this.bootstrap(db, user) };
+          break;
+        }
+        case 'changePin':
+          this.changePin(db, payload, user, token);
+          res = { ok: true, data: this.bootstrap(db, user) };
+          break;
+        case 'updateProfile':
+          this.updateProfile(db, payload, user);
+          res = { ok: true, data: this.bootstrap(db, user) };
+          break;
         default:
           return { ok: false, error: 'Unknown action: ' + action };
       }
@@ -464,8 +510,15 @@ const LocalBackend = {
     const properties = db.properties.slice().sort((a, b) => String(a.projectName).localeCompare(String(b.projectName)));
     const agents = db.users.filter((u) => u.active).map((u) => this.publicUser(u))
       .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    const team = leader
+      ? db.users.map((u) => this.teamUser(u)).sort((a, b) => {
+        if (a.active !== b.active) return a.active ? -1 : 1;
+        if (a.role !== b.role) return a.role === 'Team Leader' ? -1 : 1;
+        return String(a.name).localeCompare(String(b.name));
+      })
+      : [];
     return {
-      user: this.publicUser(user), properties, leads, chats, announcements, agents,
+      user: this.publicUser(user), team, properties, leads, chats, announcements, agents,
       leaderboard: this.leaderboard(db), serverTime: nowIso(), mode: 'local'
     };
   },
@@ -590,6 +643,78 @@ const LocalBackend = {
     return rec;
   },
 
+  saveUser(db, p, actor) {
+    const existing = p.id ? db.users.find((u) => u.id === p.id) : null;
+    if (p.id && !existing) throw new Error('Member not found.');
+    const name = this.clean(p.name, 80);
+    if (!name) throw new Error('Name is required.');
+    const agentCode = this.clean(p.agentCode, 20).toUpperCase();
+    if (!/^[A-Z0-9-]{2,20}$/.test(agentCode)) throw new Error('Agent Code: letters, numbers and dash only (e.g. AG-105).');
+    const email = this.clean(p.email, 120).toLowerCase();
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Email looks wrong.');
+    const others = db.users.filter((u) => !existing || u.id !== existing.id);
+    if (others.some((u) => String(u.agentCode).toUpperCase() === agentCode)) throw new Error('Agent Code ' + agentCode + ' is already used.');
+    if (email && others.some((u) => String(u.email).toLowerCase() === email)) throw new Error('Email is already used by another member.');
+    const role = ROLES.includes(p.role) ? p.role : 'Agent';
+    const active = toBool(p.active, true);
+    if (existing && existing.id === actor.id && (role !== 'Team Leader' || !active)) {
+      throw new Error('You cannot remove your own Team Leader access.');
+    }
+    if (existing && existing.role === 'Team Leader' && existing.active && (role !== 'Team Leader' || !active) &&
+        !others.some((u) => u.active && u.role === 'Team Leader')) {
+      throw new Error('The team needs at least one active Team Leader.');
+    }
+    let tempPin = null;
+    const oldName = existing ? existing.name : null;
+    const rec = existing || { id: uid('U'), createdAt: nowIso() };
+    Object.assign(rec, { name, agentCode, email, phone: this.clean(p.phone, 40), role, active });
+    if (!existing) {
+      tempPin = this.randomPin();
+      rec.pin = tempPin;
+      rec.mustChangePin = true;
+      db.users.push(rec);
+    }
+    if (existing && oldName !== name) db.leads.forEach((l) => { if (l.agentId === rec.id) l.agentName = name; });
+    if (!active) this.killSessions(db, rec.id);
+    return { user: this.teamUser(rec), tempPin };
+  },
+
+  resetPin(db, p, actor) {
+    const u = db.users.find((x) => x.id === p.id);
+    if (!u) throw new Error('Member not found.');
+    if (u.id === actor.id) throw new Error('Use My Account > Change PIN for your own PIN.');
+    const tempPin = this.randomPin();
+    u.pin = tempPin;
+    u.mustChangePin = true;
+    this.killSessions(db, u.id);
+    return { user: this.teamUser(u), tempPin };
+  },
+
+  changePin(db, p, user, token) {
+    const current = String(p.currentPin || '').trim();
+    if (String(user.pin) !== current) throw new Error('Current PIN is wrong.');
+    const np = String(p.newPin || '').trim();
+    if (!/^\d{4,8}$/.test(np)) throw new Error('New PIN must be 4 to 8 numbers.');
+    if (np !== String(p.confirmPin || '').trim()) throw new Error('New PIN and Confirm PIN do not match.');
+    if (np === current) throw new Error('Use a new PIN, not the old one.');
+    if (isWeakPin(np)) throw new Error('That PIN is too easy to guess. Pick another.');
+    user.pin = np;
+    user.mustChangePin = false;
+    this.killSessions(db, user.id, token);
+    return user;
+  },
+
+  updateProfile(db, p, user) {
+    const email = this.clean(p.email, 120).toLowerCase();
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Email looks wrong.');
+    if (email && db.users.some((u) => u.id !== user.id && String(u.email).toLowerCase() === email)) {
+      throw new Error('Email is already used by another member.');
+    }
+    user.email = email;
+    user.phone = this.clean(p.phone, 40);
+    return user;
+  },
+
   systemChat(db, leadId, message) {
     const rec = { id: uid('C'), leadId, userId: 'SYSTEM', userName: 'Ahente', role: 'System', message, createdAt: nowIso() };
     db.chats.push(rec);
@@ -639,7 +764,7 @@ const Api = {
         clearSession();
         state.user = null;
         state.token = null;
-        closeModal();
+        closeModal(true);
         render();
       }
       throw new Error((res && res.error) || 'Something went wrong. Please try again.');
@@ -654,7 +779,9 @@ const state = {
   user: null,
   token: null,
   tab: 'home',
-  data: { properties: [], leads: [], chats: [], announcements: [], agents: [], leaderboard: [] },
+  data: { properties: [], leads: [], chats: [], announcements: [], agents: [], leaderboard: [], team: [] },
+  modalLocked: false,
+  lastInvite: '',
   lbSort: 'closed',
   showAllAnn: false,
   proj: { search: '', chip: 'all' },
@@ -691,7 +818,8 @@ function applyData(d) {
     chats: d.chats || [],
     announcements: d.announcements || [],
     agents: d.agents || [],
-    leaderboard: d.leaderboard || []
+    leaderboard: d.leaderboard || [],
+    team: d.team || []
   };
   if (d.user) { state.user = d.user; saveSession(); }
 }
@@ -721,6 +849,7 @@ function hideLoading() { $('#loadingRoot').innerHTML = ''; }
 
 function openModal(html, opts = {}) {
   const full = opts.full ? 'h-[94vh] sm:h-[88vh]' : 'max-h-[92vh]';
+  state.modalLocked = !!opts.locked;
   $('#modalRoot').innerHTML = `
     <div data-backdrop class="fixed inset-0 z-50 bg-slate-900/50 flex items-end sm:items-center justify-center fade-in">
       <div class="sheet-in bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl ${full} flex flex-col overflow-hidden safe-bottom">
@@ -729,7 +858,9 @@ function openModal(html, opts = {}) {
     </div>`;
   document.body.style.overflow = 'hidden';
 }
-function closeModal() {
+function closeModal(force) {
+  if (state.modalLocked && !force) return;
+  state.modalLocked = false;
   $('#modalRoot').innerHTML = '';
   document.body.style.overflow = '';
   state.dealId = null;
@@ -984,13 +1115,14 @@ function loginView() {
   return `
   <div class="min-h-screen bg-gradient-to-b from-emerald-900 via-emerald-800 to-slate-900 safe-top">
     <div class="max-w-md mx-auto px-5 pb-10">
+      ${demoVisible() ? `
       <div class="pt-4">
         <p class="text-[11px] font-semibold uppercase tracking-wider text-emerald-200/80 text-center mb-2">1-Click Demo Mode</p>
         <div class="bg-white/10 rounded-2xl p-1.5 flex gap-1.5 backdrop-blur">
           <button type="button" data-action="demoLogin" data-role="leader" class="flex-1 rounded-xl bg-gold-400 text-emerald-950 font-bold text-sm py-3 active:scale-[.98] shadow">Team Leader View</button>
           <button type="button" data-action="demoLogin" data-role="agent" class="flex-1 rounded-xl bg-white text-emerald-900 font-bold text-sm py-3 active:scale-[.98] shadow">Agent View</button>
         </div>
-      </div>
+      </div>` : '<div class="pt-8"></div>'}
 
       <div class="text-center mt-10">
         <img src="${ICON_URL}" alt="Ahente" class="w-20 h-20 rounded-[22px] shadow-xl mx-auto ring-4 ring-white/10">
@@ -1009,9 +1141,13 @@ function loginView() {
         </div>
         <p id="loginError" class="hidden text-sm text-rose-600 font-medium"></p>
         <button type="submit" class="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-2xl py-3.5 active:scale-[.99] shadow-lg shadow-emerald-900/20">Log In</button>
+        ${demoVisible() ? `
         <div class="text-[11px] text-slate-500 leading-relaxed bg-slate-50 rounded-xl p-3">
           Demo accounts: Team Leader <b>TL-001</b> PIN <b>1234</b>. Agents <b>AG-101</b> to <b>AG-104</b>, PIN <b>1111</b>, <b>2222</b>, <b>3333</b>, <b>4444</b>.
-        </div>
+        </div>` : `
+        <div class="text-[11px] text-slate-500 leading-relaxed bg-slate-50 rounded-xl p-3">
+          Wala ka pang account o nakalimutan ang PIN? Message your Team Leader.
+        </div>`}
       </form>
 
       <div class="mt-6 flex flex-col items-center gap-3">
@@ -1750,12 +1886,14 @@ function menuView() {
           <div class="text-[11px] text-slate-500 truncate">${esc(u.email)}</div>
         </div>
       </div>
-      ${item('switchDemo', 'swap', 'Switch Demo View', isLeader() ? 'Go to Agent View' : 'Go to Team Leader View', `data-role="${isLeader() ? 'agent' : 'leader'}"`)}
+      ${item('openAccount', 'pencil', 'My Account', 'Change PIN, phone and email')}
+      ${isLeader() ? item('openTeam', 'users', 'Team Members', 'Add agents, reset PIN, turn off access') : ''}
+      ${demoVisible() ? item('switchDemo', 'swap', 'Switch Demo View', isLeader() ? 'Go to Agent View' : 'Go to Team Leader View', `data-role="${isLeader() ? 'agent' : 'leader'}"`) : ''}
       ${item('refreshData', 'refresh', 'Refresh Data', mode === 'sheets' ? 'Get the latest from Google Sheets' : 'Reload local data')}
       ${item('openSettings', 'link', 'Connect Google Sheet', mode === 'sheets' ? 'Connected' : 'Currently in Local Demo Mode')}
       ${isStandalone() ? '' : item('installApp', 'download', 'Install Ahente', 'Add to your home screen')}
       ${item('logout', 'logout', 'Log Out')}
-      <p class="text-center text-[11px] text-slate-400 mt-4">Ahente v1.0 · Real Estate Team Workspace</p>
+      <p class="text-center text-[11px] text-slate-400 mt-4">Ahente v1.1 · Real Estate Team Workspace</p>
     </div>`;
 }
 
@@ -1807,6 +1945,171 @@ function installHelpView() {
     </div>`;
 }
 
+/* ============================== TEAM AND ACCOUNT ========================= */
+
+function teamView() {
+  const team = state.data.team || [];
+  const activeCount = team.filter((u) => u.active).length;
+  return `
+    ${modalHeader('Team Members', activeCount + ' active · ' + team.length + ' total')}
+    <div class="flex-1 overflow-y-auto px-4 py-4 space-y-3">
+      <button type="button" data-action="userForm" class="w-full flex items-center justify-center gap-2 bg-emerald-700 text-white font-bold rounded-2xl py-3 shadow active:scale-[.99]">${icon('plus')} Add Member</button>
+      <div class="bg-white rounded-2xl border border-slate-100 divide-y divide-slate-100">
+        ${team.map((u) => `
+          <button type="button" data-action="userForm" data-id="${esc(u.id)}" class="w-full text-left flex items-center gap-3 p-3.5 active:bg-slate-50 ${u.active ? '' : 'opacity-60'}">
+            <span class="w-10 h-10 rounded-full ${u.role === 'Team Leader' ? 'bg-gold-400 text-emerald-950' : 'bg-emerald-100 text-emerald-800'} text-sm font-extrabold flex items-center justify-center shrink-0">${esc(initials(u.name))}</span>
+            <div class="flex-1 min-w-0">
+              <div class="font-semibold text-sm text-slate-900 truncate">${esc(u.name)}${state.user && state.user.id === u.id ? ' <span class="text-[10px] text-emerald-700 font-bold">(You)</span>' : ''}</div>
+              <div class="text-[11px] text-slate-500 truncate">${esc(u.agentCode)} · ${esc(u.role)}${u.phone ? ' · ' + esc(u.phone) : ''}</div>
+              <div class="flex flex-wrap gap-1 mt-1">
+                ${u.active
+                  ? '<span class="text-[10px] font-bold bg-emerald-50 text-emerald-700 rounded-full px-2 py-0.5">Active</span>'
+                  : '<span class="text-[10px] font-bold bg-slate-200 text-slate-600 rounded-full px-2 py-0.5">Off</span>'}
+                ${u.active && u.mustChangePin ? '<span class="text-[10px] font-bold bg-amber-50 text-amber-700 rounded-full px-2 py-0.5">Hindi pa nakaka-login</span>' : ''}
+              </div>
+            </div>
+            ${icon('pencil', 'w-4 h-4 text-slate-400')}
+          </button>`).join('')}
+      </div>
+      <p class="text-[11px] text-slate-500 px-1 leading-relaxed">Bawat bagong member ay may temporary PIN. Pag nag-login sila, gagawa sila agad ng sarili nilang PIN. Hindi nakikita ng kahit sino ang PIN nila, kahit sa Google Sheet.</p>
+    </div>`;
+}
+
+function suggestAgentCode() {
+  const nums = (state.data.team || []).map((u) => {
+    const m = String(u.agentCode).match(/^AG-(\d+)$/i);
+    return m ? Number(m[1]) : 0;
+  });
+  return 'AG-' + (Math.max(100, ...nums) + 1);
+}
+
+function userFormView(u) {
+  const v = u || { name: '', agentCode: suggestAgentCode(), email: '', phone: '', role: 'Agent', active: true };
+  const self = !!u && !!state.user && u.id === state.user.id;
+  return `
+    ${modalHeader(u ? 'Edit Member' : 'Add Member', u ? u.agentCode : 'Bagong miyembro ng team')}
+    <form data-submit="user" class="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+      <input type="hidden" name="id" value="${esc(u ? u.id : '')}">
+      <div><label class="label">Full Name</label><input name="name" class="field" required maxlength="80" value="${esc(v.name)}" placeholder="e.g. Juan Dela Cruz"></div>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="label">Agent Code (pang-login)</label><input name="agentCode" class="field uppercase" required maxlength="20" value="${esc(v.agentCode)}" autocapitalize="characters"></div>
+        <div><label class="label">Phone</label><input name="phone" class="field" maxlength="40" inputmode="tel" value="${esc(v.phone)}" placeholder="0917 123 4567"></div>
+      </div>
+      <div><label class="label">Email (optional, pwede ring pang-login)</label><input name="email" type="email" class="field" maxlength="120" autocapitalize="none" value="${esc(v.email)}"></div>
+      ${self ? `
+      <input type="hidden" name="role" value="Team Leader">
+      <input type="hidden" name="active" value="TRUE">
+      <p class="text-[11px] text-slate-500">Ikaw ito. Hindi mo pwedeng tanggalin ang sarili mong Team Leader access.</p>` : `
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="label">Role</label><select name="role" class="field">${ROLES.map((r) => `<option ${v.role === r ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
+        <div><label class="label">Access</label><select name="active" class="field"><option value="TRUE" ${v.active ? 'selected' : ''}>Active</option><option value="FALSE" ${!v.active ? 'selected' : ''}>Off (blocked)</option></select></div>
+      </div>`}
+      <button type="submit" class="w-full bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow active:scale-[.99]">${u ? 'Save Changes' : 'Add Member and Get PIN'}</button>
+      ${u && !self ? `<button type="button" data-action="resetPin" data-id="${esc(u.id)}" class="w-full text-sm font-bold text-amber-800 bg-amber-50 rounded-2xl py-3">Reset PIN (nakalimutan ang PIN)</button>` : ''}
+      <button type="button" data-action="openTeam" class="w-full text-sm font-semibold text-slate-500 py-2">Back to Team</button>
+    </form>`;
+}
+
+function inviteText(u, pin) {
+  const link = location.href.split('#')[0].split('?')[0];
+  return plainText([
+    'Hi ' + firstName(u.name) + '! Ito na ang Ahente, ang app ng team natin para sa leads, computation at sales scripts.',
+    '',
+    'Link: ' + link,
+    'Agent Code: ' + u.agentCode,
+    'Temporary PIN: ' + pin,
+    '',
+    'Pag nag-login ka, gagawa ka agad ng sarili mong PIN. Huwag mo itong ibigay kahit kanino.',
+    '',
+    'I-install sa phone: iPhone, buksan sa Safari, Share, Add to Home Screen. Android, buksan sa Chrome, tatlong tuldok, Install app.'
+  ].join('\n'));
+}
+
+function tempPinView(u, pin) {
+  state.lastInvite = inviteText(u, pin);
+  return `
+    ${modalHeader('Temporary PIN', u.name)}
+    <div class="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+      <div class="rounded-2xl bg-emerald-50 p-4 text-center">
+        <div class="text-xs font-semibold text-emerald-800">Agent Code</div>
+        <div class="text-xl font-extrabold text-emerald-950">${esc(u.agentCode)}</div>
+        <div class="text-xs font-semibold text-emerald-800 mt-3">Temporary PIN</div>
+        <div class="text-4xl font-extrabold tracking-[.3em] text-emerald-950">${esc(pin)}</div>
+      </div>
+      <p class="text-sm text-slate-600 leading-relaxed">Ipadala ito kay ${esc(firstName(u.name))} nang private sa Messenger o Viber. <b>Isang beses lang ito lalabas.</b> Pag nawala, i-Reset PIN lang ulit.</p>
+      <textarea readonly rows="9" class="field text-sm">${esc(state.lastInvite)}</textarea>
+      <button type="button" data-action="copyInvite" class="w-full flex items-center justify-center gap-2 bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow active:scale-[.99]">${icon('copy')} Copy Message</button>
+      <button type="button" data-action="openTeam" class="w-full text-sm font-semibold text-slate-500 py-2">Done</button>
+    </div>`;
+}
+
+function pinFormHtml(submit, buttonLabel, currentLabel) {
+  const pinInput = (name, label, auto) => `
+    <div><label class="label">${label}</label><input name="${name}" type="password" inputmode="numeric" maxlength="8" required autocomplete="${auto}" class="field tracking-[.3em]"></div>`;
+  return `
+    <form data-submit="${submit}" class="space-y-3">
+      ${pinInput('currentPin', currentLabel, 'current-password')}
+      <div class="grid grid-cols-2 gap-3">
+        ${pinInput('newPin', 'New PIN', 'new-password')}
+        ${pinInput('confirmPin', 'Confirm New PIN', 'new-password')}
+      </div>
+      <p class="text-[11px] text-slate-500">4 hanggang 8 numero. Huwag gamitin ang 1234, 0000 o birthday.</p>
+      <p data-pin-msg class="hidden text-sm font-semibold text-rose-600"></p>
+      <button type="submit" class="w-full bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow active:scale-[.99]">${buttonLabel}</button>
+    </form>`;
+}
+
+function accountView() {
+  const u = state.user;
+  return `
+    ${modalHeader('My Account', u.role + ' · ' + u.agentCode)}
+    <div class="flex-1 overflow-y-auto px-5 py-4 space-y-6">
+      <form data-submit="profile" class="space-y-3">
+        <div class="text-xs font-bold uppercase tracking-wide text-slate-400">Profile</div>
+        <div><label class="label">Name</label><input class="field bg-slate-50 text-slate-500" value="${esc(u.name)}" disabled></div>
+        <div><label class="label">Phone (lalabas sa scripts at computation)</label><input name="phone" class="field" inputmode="tel" maxlength="40" value="${esc(u.phone)}"></div>
+        <div><label class="label">Email (pwedeng pang-login)</label><input name="email" type="email" class="field" maxlength="120" autocapitalize="none" value="${esc(u.email)}"></div>
+        <button type="submit" class="w-full bg-white border border-slate-200 text-slate-800 font-bold rounded-2xl py-3 active:scale-[.99]">Save Profile</button>
+      </form>
+      <div class="space-y-3">
+        <div class="text-xs font-bold uppercase tracking-wide text-slate-400">Change PIN</div>
+        ${pinFormHtml('changePin', 'Change PIN', 'Current PIN')}
+      </div>
+      <p class="text-[11px] text-slate-400">Ang Name at Agent Code ay binabago ng Team Leader.</p>
+    </div>`;
+}
+
+function forcePinView() {
+  return `
+    <div class="px-5 pt-5 pb-2">
+      <div class="text-[10px] font-bold uppercase tracking-wider text-emerald-700">Welcome, ${esc(firstName(state.user.name))}!</div>
+      <h3 class="font-extrabold text-xl text-slate-900">Gumawa ng sarili mong PIN</h3>
+      <p class="text-sm text-slate-600 mt-1 leading-relaxed">Temporary lang ang PIN na binigay sa iyo. Palitan mo muna ito bago gamitin ang app. Ikaw lang ang makakaalam ng bagong PIN mo.</p>
+    </div>
+    <div class="flex-1 overflow-y-auto px-5 pb-5 space-y-2">
+      ${pinFormHtml('forcePin', 'Save My PIN', 'Temporary PIN')}
+      <button type="button" data-action="logout" class="w-full text-sm font-semibold text-slate-500 py-2">Log Out</button>
+    </div>`;
+}
+
+function checkMustChangePin() {
+  if (state.user && state.user.mustChangePin) openModal(forcePinView(), { locked: true });
+}
+
+async function submitPin(form) {
+  const d = formData(form);
+  const msg = form.querySelector('[data-pin-msg]');
+  const show = (t) => { msg.textContent = t; msg.classList.remove('hidden'); };
+  if (!/^\d{4,8}$/.test(d.newPin)) return show('Ang New PIN ay dapat 4 hanggang 8 numero.');
+  if (d.newPin !== d.confirmPin) return show('Hindi magkapareho ang New PIN at Confirm New PIN.');
+  if (d.newPin === d.currentPin) return show('Gumamit ng bagong PIN, hindi ang dati.');
+  if (isWeakPin(d.newPin)) return show('Masyadong madaling hulaan ang PIN na ito. Pumili ng iba.');
+  const res = await mutate('changePin', d, 'PIN saved. Ito na ang gagamitin mo sa pag-login.');
+  if (!res) return;
+  closeModal(true);
+  renderMain();
+}
+
 /* ============================== ACTIONS ================================== */
 
 async function loginWith(login, pin) {
@@ -1823,10 +2126,11 @@ async function loginWith(login, pin) {
     state.leadsView = { status: 'All', search: '', agent: 'All' };
     state.script.propertyId = '';
     hideLoading();
-    closeModal();
+    closeModal(true);
     render();
     window.scrollTo({ top: 0 });
     toast('Welcome, ' + firstName(state.user.name) + '! (' + state.user.role + ')');
+    checkMustChangePin();
     return true;
   } catch (err) {
     hideLoading();
@@ -1841,10 +2145,10 @@ async function logout(silent) {
   const token = state.token;
   if (token) { try { await Api.raw('logout', {}, token); } catch (e) { /* offline is fine */ } }
   clearSession();
-  closeModal();
+  closeModal(true);
   state.user = null;
   state.token = null;
-  state.data = { properties: [], leads: [], chats: [], announcements: [], agents: [], leaderboard: [] };
+  state.data = { properties: [], leads: [], chats: [], announcements: [], agents: [], leaderboard: [], team: [] };
   render();
   if (!silent) toast('Logged out.');
 }
@@ -1942,6 +2246,23 @@ const Actions = {
     if (ok && oldToken) { try { await Api.raw('logout', {}, oldToken); } catch (e) { /* ignore */ } }
   },
   openMenu: () => openModal(menuView()),
+  openAccount: () => openModal(accountView()),
+  openTeam: () => { if (isLeader()) openModal(teamView()); },
+  userForm: (el) => {
+    const u = el.dataset.id ? (state.data.team || []).find((x) => x.id === el.dataset.id) : null;
+    openModal(userFormView(u));
+  },
+  resetPin: async (el) => {
+    const u = (state.data.team || []).find((x) => x.id === el.dataset.id);
+    if (!u) return;
+    if (!confirm('Reset PIN ni ' + u.name + '? Ma-log out siya sa lahat ng phone at bibigyan ng bagong temporary PIN.')) return;
+    const res = await mutate('resetPin', { id: u.id }, 'PIN reset.');
+    if (res && res.tempPin) openModal(tempPinView(res.saved, res.tempPin));
+  },
+  copyInvite: async () => {
+    const ok = await copyText(state.lastInvite || '');
+    toast(ok ? 'Message copied. I-paste sa Messenger o Viber.' : 'Copy failed. Long-press to copy manually.', ok ? 'ok' : 'error');
+  },
   openSettings: () => openModal(settingsView()),
   refreshData: () => { closeModal(); refreshData(true); },
   logout: () => logout(false),
@@ -2087,6 +2408,20 @@ const Changes = {
 };
 
 const Submits = {
+  user: async (form) => {
+    const d = formData(form);
+    const res = await mutate('saveUser', d, d.id ? 'Member updated.' : 'Member added.');
+    if (!res) return;
+    renderMain();
+    if (res.tempPin) openModal(tempPinView(res.saved, res.tempPin));
+    else openModal(teamView());
+  },
+  profile: async (form) => {
+    const res = await mutate('updateProfile', formData(form), 'Profile saved.');
+    if (res) { closeModal(); renderMain(); }
+  },
+  changePin: (form) => submitPin(form),
+  forcePin: (form) => submitPin(form),
   login: (form) => {
     const d = formData(form);
     loginWith(d.login, d.pin);
@@ -2212,6 +2547,7 @@ async function start() {
       applyData(res.data);
       hideLoading();
       render();
+      checkMustChangePin();
       return;
     } catch (err) {
       hideLoading();

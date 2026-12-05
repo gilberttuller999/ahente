@@ -63,12 +63,17 @@
 
 <script>
 /* ==========================================================================
-   AHENTE - Real Estate Team Workspace  (frontend v1.2, projects, model units, calendar)
+   AHENTE - Real Estate Team Workspace  (frontend v1.5, due today, scripts, offline)
    --------------------------------------------------------------------------
    CONFIG.API_URL
    Paste your Google Apps Script Web App URL (ends with /exec) below.
    Leave it empty to run in Local Demo Mode (data saved on this device only).
    You can also paste the URL inside the app: Menu > Connect Google Sheet.
+
+   TEAM LINK (one app file for many teams)
+   Open the app as  .../ahente/?team=<Web App ID>  (the long ID between
+   /macros/s/ and /exec). The phone remembers that team, so the plain link
+   works after that. Team Leaders get their link in Menu > Team Settings.
    ========================================================================== */
 const CONFIG = {
   API_URL: 'https://script.google.com/macros/s/AKfycby_c5hU5JbK93mFSvrsr8IprIV0zpFm3CP5UuM2ZG-0mF8Gam_U88QVG90_JgDmejZj6w/exec',
@@ -77,11 +82,16 @@ const CONFIG = {
   STORAGE_KEY: 'ahente_local_db_v1',
   SESSION_KEY: 'ahente_session_v1',
   API_URL_KEY: 'ahente_api_url_v1',
+  TEAM_NAME_KEY: 'ahente_team_name_v1',
+  DATA_CACHE_KEY: 'ahente_data_cache_v1',
+  CALC_KEY: 'ahente_calc_v1',
   CHAT_POLL_MS: 15000,
   PAGIBIG_RATE: 6.25,
   BANK_RATE: 7.5,
   PAGIBIG_TERMS: [10, 15, 20, 25, 30],
   BANK_TERMS: [5, 10, 15, 20],
+  INHOUSE_RATE: 16,
+  INHOUSE_TERMS: [1, 2, 3, 4, 5],
   INCOME_RULE: 0.30,
   PAGIBIG_MAX_LOAN: 6000000,
   // 'auto' = show the 1-click demo buttons only in Local Demo Mode.
@@ -98,24 +108,63 @@ const DEMO_ACCOUNTS = {
   agent: { login: 'AG-101', pin: '1111' }
 };
 
-const LEAD_STATUSES = ['New Inquiry', 'Qualified', 'Tripping Scheduled', 'Reserved', 'Closed'];
-const BOOKED_STATUSES = ['Tripping Scheduled', 'Reserved', 'Closed'];
+const LEAD_STATUSES = ['New Inquiry', 'Computed/Quoted', 'Scheduled Tripping', 'Reserved', 'Docs/Loan Processing', 'Closed'];
+const BOOKED_STATUSES = ['Scheduled Tripping', 'Reserved', 'Docs/Loan Processing', 'Closed'];
+const OLD_STATUS_NAMES = { 'Qualified': 'Computed/Quoted', 'Tripping Scheduled': 'Scheduled Tripping' };
+const normStatus = (s) => OLD_STATUS_NAMES[String(s || '').trim()] || String(s || '').trim();
+const EARLY_STATUSES = ['New Inquiry', 'Computed/Quoted'];
+const TRIP_STATUSES = ['Confirmed', 'Rescheduled', 'Showed Up', 'No-Show'];
+const TRIP_STYLE = {
+  'Confirmed': 'bg-emerald-50 text-emerald-700',
+  'Rescheduled': 'bg-sky-50 text-sky-700',
+  'Showed Up': 'bg-violet-50 text-violet-700',
+  'No-Show': 'bg-rose-50 text-rose-700'
+};
 const PROPERTY_TYPES = ['House and Lot', 'Condo', 'Lot Only'];
 const PROPERTY_STATUSES = ['Available', 'Selling Fast', 'Sold Out', 'Hidden'];
-const FINANCING_TYPES = ['Pag-IBIG', 'Bank', 'Cash'];
+const FINANCING_TYPES = ['Pag-IBIG', 'Bank', 'In-House', 'Cash'];
+const BUYER_LEAD_STATUSES = ['Reserved', 'Docs/Loan Processing', 'Closed'];
+const DEAL_STATUSES = ['Reserved', 'Partial DP', 'Complete DP / For Loan Take-Out', 'Cancelled / Forfeited'];
+const PAYOUT_STAGES = ['Pending Docs', 'Submitted to Developer/Broker', 'For Billing / Release', 'Released'];
+const REQ_STATUSES = ['Pending', 'Submitted', 'Lacking / Re-upload'];
+const DEFAULT_REQUIREMENTS = [
+  'Valid IDs (2 government IDs)', 'TIN Proof', 'Proof of Income (COE / Payslips / ITR)',
+  'Birth or Marriage Certificate', 'Proof of Billing', 'Signed Reservation / Buyer Forms'
+];
+const DEAL_STYLE = {
+  'Reserved': 'bg-gold-100 text-gold-700',
+  'Partial DP': 'bg-sky-100 text-sky-800',
+  'Complete DP / For Loan Take-Out': 'bg-emerald-100 text-emerald-800',
+  'Cancelled / Forfeited': 'bg-slate-200 text-slate-600'
+};
+const DEAL_SHORT = { 'Reserved': 'Reserved', 'Partial DP': 'Partial DP', 'Complete DP / For Loan Take-Out': 'Complete DP', 'Cancelled / Forfeited': 'Cancelled' };
+const PAYOUT_STYLE = {
+  'Pending Docs': 'bg-amber-50 text-amber-800',
+  'Submitted to Developer/Broker': 'bg-sky-50 text-sky-800',
+  'For Billing / Release': 'bg-violet-50 text-violet-800',
+  'Released': 'bg-emerald-50 text-emerald-800'
+};
+const PAYOUT_SHORT = { 'Pending Docs': 'Pending Docs', 'Submitted to Developer/Broker': 'Submitted', 'For Billing / Release': 'For Billing', 'Released': 'Released' };
+const REQ_STYLE = {
+  'Pending': 'bg-amber-500 text-white border-amber-500',
+  'Submitted': 'bg-emerald-600 text-white border-emerald-600',
+  'Lacking / Re-upload': 'bg-rose-600 text-white border-rose-600'
+};
+const REQ_SHORT = { 'Pending': 'Pending', 'Submitted': 'Submitted', 'Lacking / Re-upload': 'Lacking' };
 const PRIORITIES = ['Urgent', 'Normal'];
 const ROLES = ['Team Leader', 'Agent'];
 
 const STATUS_STYLE = {
   'New Inquiry': 'bg-sky-100 text-sky-800',
-  'Qualified': 'bg-violet-100 text-violet-800',
-  'Tripping Scheduled': 'bg-amber-100 text-amber-800',
+  'Computed/Quoted': 'bg-violet-100 text-violet-800',
+  'Scheduled Tripping': 'bg-amber-100 text-amber-800',
   'Reserved': 'bg-gold-100 text-gold-700',
+  'Docs/Loan Processing': 'bg-orange-100 text-orange-800',
   'Closed': 'bg-emerald-100 text-emerald-800'
 };
 const STATUS_DOT = {
-  'New Inquiry': 'bg-sky-500', 'Qualified': 'bg-violet-500', 'Tripping Scheduled': 'bg-amber-500',
-  'Reserved': 'bg-gold-500', 'Closed': 'bg-emerald-600'
+  'New Inquiry': 'bg-sky-500', 'Computed/Quoted': 'bg-violet-500', 'Scheduled Tripping': 'bg-amber-500',
+  'Reserved': 'bg-gold-500', 'Docs/Loan Processing': 'bg-orange-500', 'Closed': 'bg-emerald-600'
 };
 const PROP_STATUS_STYLE = {
   'Available': 'bg-emerald-50 text-emerald-700',
@@ -126,6 +175,7 @@ const PROP_STATUS_STYLE = {
 const FIN_STYLE = {
   'Pag-IBIG': 'bg-emerald-50 text-emerald-700 border-emerald-200',
   'Bank': 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  'In-House': 'bg-orange-50 text-orange-700 border-orange-200',
   'Cash': 'bg-gold-50 text-gold-700 border-gold-200'
 };
 
@@ -214,6 +264,12 @@ const ICONS = {
   link: 'M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m13.35-.622l1.757-1.757a4.5 4.5 0 00-6.364-6.364l-4.5 4.5a4.5 4.5 0 001.242 7.244',
   download: 'M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3',
   swap: 'M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5',
+  banknotes: 'M2.25 18.75a60.07 60.07 0 0115.797 2.101c.727.198 1.453-.342 1.453-1.096V18.75M3.75 4.5v.75A.75.75 0 013 6h-.75m0 0v-.375c0-.621.504-1.125 1.125-1.125H20.25M2.25 6v9m18-10.5v.75c0 .414.336.75.75.75h.75m-1.5-1.5h.375c.621 0 1.125.504 1.125 1.125v9.75c0 .621-.504 1.125-1.125 1.125h-.375m1.5-1.5H21a.75.75 0 00-.75.75v.75m0 0H3.75m0 0h-.375a1.125 1.125 0 01-1.125-1.125V15m1.5 1.5v-.75A.75.75 0 003 15h-.75M15 10.5a3 3 0 11-6 0 3 3 0 016 0zm3 0h.008v.008H18V10.5zm-12 0h.008v.008H6V10.5z',
+  clipboard: 'M11.35 3.836c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m8.9-4.414c.376.023.75.05 1.124.08 1.131.094 1.976 1.057 1.976 2.192V16.5A2.25 2.25 0 0118 18.75h-2.25m-7.5-10.5H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V18.75m-7.5-10.5h6.375c.621 0 1.125.504 1.125 1.125v9.375m-8.25-3l1.5 1.5 3-3.75',
+  key: 'M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z',
+  share: 'M9 8.25H7.5a2.25 2.25 0 00-2.25 2.25v9a2.25 2.25 0 002.25 2.25h9a2.25 2.25 0 002.25-2.25v-9a2.25 2.25 0 00-2.25-2.25H15m0-3l-3-3m0 0l-3 3m3-3V15',
+  clock: 'M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z',
+  bell: 'M14.857 17.082a23.848 23.848 0 005.454-1.31A8.967 8.967 0 0118 9.75v-.7V9A6 6 0 006 9v.75a8.967 8.967 0 01-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 01-5.714 0m5.714 0a3 3 0 11-5.714 0',
   archive: 'M20.25 7.5l-.625 10.632a2.25 2.25 0 01-2.247 2.118H6.622a2.25 2.25 0 01-2.247-2.118L3.75 7.5m6 4.125l2.25 2.25m0 0l2.25 2.25M12 13.875l2.25-2.25M12 13.875l-2.25 2.25M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125z'
 };
 function icon(name, cls = 'w-5 h-5') {
@@ -326,16 +382,17 @@ function buildSeed() {
     notes, createdAt: ago(hoursAgo + 48), updatedAt: ago(hoursAgo)
   });
   const leads = [
-    lead('L-001', 'Ramon and Lea Bautista', '0918 234 5678', 'P-001', 'Pag-IBIG', 'Tripping Scheduled', 2, 'U-002', 'Family of 4, both employed. Wants 3BR.', 5),
-    lead('L-002', 'Grace Tan (OFW Dubai)', 'Messenger: Grace Tan', 'P-003', 'Bank', 'Qualified', null, 'U-002', 'Investor. Wants a rent-ready unit.', 12),
-    lead('L-003', 'Arnel Cruz', '0927 555 1212', 'P-002', 'Bank', 'Reserved', -5, 'U-003', 'Reserved. Waiting for COE and ITR.', 20),
+    lead('L-001', 'Ramon and Lea Bautista', '0918 234 5678', 'P-001', 'Pag-IBIG', 'Scheduled Tripping', 2, 'U-002', 'Family of 4, both employed. Wants 3BR.', 5),
+    lead('L-002', 'Grace Tan (OFW Dubai)', 'Messenger: Grace Tan', 'P-003', 'Bank', 'Computed/Quoted', null, 'U-002', 'Investor. Wants a rent-ready unit.', 12),
+    lead('L-003', 'Arnel Cruz', '0927 555 1212', 'P-002', 'Bank', 'Docs/Loan Processing', -5, 'U-003', 'Reserved. Waiting for COE and ITR.', 20),
     lead('L-004', 'Maricel Ocampo', 'Viber: 0915 888 4400', 'P-004', 'Cash', 'Closed', -14, 'U-003', 'Paid in full. Deed of sale in process.', 60),
     lead('L-005', 'Joseph Lim', 'Messenger: Joseph Lim', 'P-005', 'Bank', 'New Inquiry', null, 'U-004', 'Asked about Airbnb rules.', 3),
-    lead('L-006', 'Rowena Garcia', '0939 777 2020', 'P-006', 'Pag-IBIG', 'Tripping Scheduled', 4, 'U-004', 'First-time buyer. Needs Pag-IBIG membership check.', 8),
+    lead('L-006', 'Rowena Garcia', '0939 777 2020', 'P-006', 'Pag-IBIG', 'Scheduled Tripping', 4, 'U-004', 'First-time buyer. Needs Pag-IBIG membership check.', 8),
     lead('L-007', 'Dennis Aquino', '0917 300 4545', 'P-007', 'Pag-IBIG', 'Closed', -20, 'U-002', 'Closed. Loan approved.', 90),
     lead('L-008', 'Fe Navarro (OFW Riyadh)', 'Messenger: Fe Navarro', 'P-001', 'Pag-IBIG', 'New Inquiry', null, 'U-005', 'Sister in Cavite can do the tripping.', 2),
-    lead('L-009', 'Kevin and Aira Soriano', '0920 123 9876', 'P-002', 'Pag-IBIG', 'Tripping Scheduled', 1, 'U-003', 'Newlyweds. Budget around 25K a month.', 6),
-    lead('L-010', 'Teresa Manalo', '0916 450 7788', 'P-007', 'Cash', 'Reserved', -3, 'U-005', 'Reserved a corner lot. Spot cash next month.', 30)
+    lead('L-009', 'Kevin and Aira Soriano', '0920 123 9876', 'P-002', 'Pag-IBIG', 'Scheduled Tripping', 1, 'U-003', 'Newlyweds. Budget around 25K a month.', 6),
+    lead('L-010', 'Teresa Manalo', '0916 450 7788', 'P-007', 'Cash', 'Reserved', -3, 'U-005', 'Reserved a corner lot. Spot cash next month.', 30),
+    lead('L-011', 'Mylene Robles', '0917 620 3344', 'P-001', 'Pag-IBIG', 'Scheduled Tripping', -1, 'U-002', 'Nag-tripping kahapon kasama ang asawa. Gusto ang end unit.', 18)
   ];
   const chat = (id, leadId, userId, message, hoursAgo) => {
     const u = users.find((x) => x.id === userId);
@@ -382,9 +439,56 @@ function buildSeed() {
     unit('M-015', 'P-007', 'Inner Lot 100 sqm', 'Lot Only', 100, 0, 0, 0, 980000, 5000, 10, 24, 'Inner lot | Zero interest downpayment', 'Selling Fast'),
     unit('M-016', 'P-007', 'Corner Lot 140 sqm', 'Lot Only', 140, 0, 0, 0, 1450000, 5000, 10, 24, 'Corner lot | Near the entrance')
   ];
-  const tripTimes = { 'L-001': '09:00', 'L-003': '10:00', 'L-004': '13:00', 'L-006': '10:30', 'L-007': '09:00', 'L-009': '14:00', 'L-010': '11:00' };
-  leads.forEach(function (l) { l.trippingTime = l.trippingDate ? (tripTimes[l.id] || '09:00') : ''; });
-  return { users, properties, leads, chats, announcements, units, sessions: {} };
+  const tripTimes = { 'L-001': '09:00', 'L-003': '10:00', 'L-004': '13:00', 'L-006': '10:30', 'L-007': '09:00', 'L-009': '14:00', 'L-010': '11:00', 'L-011': '10:00' };
+  const tripStatus = { 'L-001': 'Confirmed', 'L-003': 'Showed Up', 'L-004': 'Showed Up', 'L-007': 'Showed Up', 'L-009': 'Confirmed', 'L-010': 'Showed Up', 'L-011': 'Showed Up' };
+  const followUps = { 'L-002': [-1, 'Itanong kung natanggap ang computation.'], 'L-005': [0, 'I-send ang sample computation.'] };
+  leads.forEach(function (l) {
+    l.trippingTime = l.trippingDate ? (tripTimes[l.id] || '09:00') : '';
+    l.trippingStatus = l.trippingDate ? (tripStatus[l.id] || '') : '';
+    const f = followUps[l.id];
+    l.nextFollowUp = f ? isoDay(f[0]) : '';
+    l.followUpNote = f ? f[1] : '';
+  });
+
+  // Sample buyers and checklists. Same as sampleData_() in Code.gs.
+  const day = (offset) => isoDay(offset);
+  const buyerStamp = ago(10);
+  const buyer = function (leadId, unitBlockLot, resOffset, tcp, amountPaid, dealStatus, rate, deductions, payoutStage, payOffset, released) {
+    const gross = Math.round(tcp * rate) / 100;
+    return {
+      id: 'B-' + leadId, leadId, unitBlockLot, reservationDate: day(resOffset), tcp, amountPaid,
+      dealStatus, commissionRate: rate, grossCommission: gross, deductions, netCommission: gross - deductions,
+      payoutStage, expectedPayoutDate: payOffset === null ? '' : day(payOffset), amountReleased: released, notes: '',
+      createdAt: buyerStamp, updatedBy: 'Carmela Reyes', updatedAt: buyerStamp
+    };
+  };
+  const buyers = [
+    buyer('L-003', 'Block 5 Lot 12 (Elena Single Attached)', -5, 4200000, 230000, 'Partial DP', 5, 21000, 'Pending Docs', null, 0),
+    buyer('L-004', 'Phase 1 Block 3 Lot 8', -14, 1200000, 1200000, 'Complete DP / For Loan Take-Out', 5, 6000, 'Released', -2, 54000),
+    buyer('L-007', 'Block 12 Lot 4', -20, 980000, 98000, 'Complete DP / For Loan Take-Out', 4, 3920, 'For Billing / Release', 10, 0),
+    buyer('L-010', 'Block 14 Lot 1 (corner lot)', -3, 1450000, 5000, 'Reserved', 5, 7250, 'Pending Docs', null, 0)
+  ];
+  const reqPlan = {
+    'L-003': ['S', 'S', 'L', 'P', 'S', 'S'],
+    'L-004': ['S', 'S', 'S', 'S', 'S', 'S'],
+    'L-007': ['S', 'S', 'S', 'S', 'P', 'S'],
+    'L-010': ['S', 'P', 'P', 'P', 'P', 'S']
+  };
+  const reqNotes = { 'L-003-3': 'Kulang pa ang ITR 2025.', 'L-010-3': 'Self-employed: DTI at bank statements.' };
+  const reqDue = { 'L-003-4': 5, 'L-010-2': 3 };
+  const codes = { S: 'Submitted', P: 'Pending', L: 'Lacking / Re-upload' };
+  const requirements = [];
+  Object.keys(reqPlan).forEach((leadId) => {
+    DEFAULT_REQUIREMENTS.forEach((name, i) => {
+      const key = leadId + '-' + (i + 1);
+      requirements.push({
+        id: 'R-' + key, leadId, name, status: codes[reqPlan[leadId][i]],
+        dueDate: reqDue[key] === undefined ? '' : day(reqDue[key]), notes: reqNotes[key] || '',
+        sortOrder: i + 1, active: true, updatedBy: 'Carmela Reyes', updatedAt: buyerStamp
+      });
+    });
+  });
+  return { users, properties, leads, chats, announcements, units, buyers, requirements, sessions: {} };
 }
 
 /* ====================== LOCAL BACKEND (no Sheet yet) ===================== */
@@ -399,6 +503,18 @@ const LocalBackend = {
         if (db && Array.isArray(db.users)) {
           db.sessions = db.sessions || {};
           if (!Array.isArray(db.units)) { db.units = this.starterUnits(db); this.save(db); }
+          // v1.5: old stage names get their new names.
+          if (db.leads.some((l) => OLD_STATUS_NAMES[l.status])) {
+            db.leads.forEach((l) => { l.status = normStatus(l.status); });
+            this.save(db);
+          }
+          if (!Array.isArray(db.buyers)) {
+            // Older local data: Reserved/Closed leads become buyers with the default checklist.
+            db.buyers = [];
+            db.requirements = [];
+            db.leads.forEach((l) => { if (BUYER_LEAD_STATUSES.includes(l.status)) this.ensureBuyer(db, l, 'Ahente'); });
+            this.save(db);
+          }
           return db;
         }
       }
@@ -457,7 +573,7 @@ const LocalBackend = {
   handle(action, payload, token) {
     const db = this.load();
     try {
-      if (action === 'ping') return { ok: true, app: 'Ahente', mode: 'local', time: nowIso() };
+      if (action === 'ping') return { ok: true, app: 'Ahente', mode: 'local', version: '1.5', teamName: db.teamName || 'Demo Team', time: nowIso() };
       if (action === 'login') return this.login(db, payload || {});
       const userId = db.sessions[token];
       const user = db.users.find((u) => u.id === userId && u.active);
@@ -523,6 +639,22 @@ const LocalBackend = {
           this.updateProfile(db, payload, user);
           res = { ok: true, data: this.bootstrap(db, user) };
           break;
+        case 'saveBuyer':
+          res = { ok: true, saved: this.saveBuyer(db, payload, user) };
+          res.data = this.bootstrap(db, user);
+          break;
+        case 'saveRequirement':
+          res = { ok: true, saved: this.saveRequirement(db, payload, user) };
+          res.data = this.bootstrap(db, user);
+          break;
+        case 'saveTeamSettings': {
+          this.requireLeader(user);
+          const name = this.clean(payload.teamName, 60);
+          if (!name) throw new Error('Team name is required.');
+          db.teamName = name;
+          res = { ok: true, data: this.bootstrap(db, user) };
+          break;
+        }
         default:
           return { ok: false, error: 'Unknown action: ' + action };
       }
@@ -553,6 +685,9 @@ const LocalBackend = {
     const ids = new Set(leads.map((l) => l.id));
     const chats = db.chats.filter((c) => ids.has(c.leadId))
       .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+    const buyers = (db.buyers || []).filter((b) => ids.has(b.leadId));
+    const requirements = (db.requirements || []).filter((r) => r.active && ids.has(r.leadId))
+      .sort((a, b) => (a.sortOrder - b.sortOrder) || String(a.name).localeCompare(String(b.name)));
     const announcements = db.announcements.filter((a) => a.active).sort((a, b) => {
       if (a.priority !== b.priority) return a.priority === 'Urgent' ? -1 : 1;
       return String(b.createdAt).localeCompare(String(a.createdAt));
@@ -572,7 +707,8 @@ const LocalBackend = {
       })
       : [];
     return {
-      user: this.publicUser(user), team, properties, units, leads, chats, announcements, agents,
+      user: this.publicUser(user), teamName: db.teamName || 'Demo Team', license: { state: 'off' },
+      team, properties, units, leads, buyers, requirements, chats, announcements, agents,
       leaderboard: this.leaderboard(db), serverTime: nowIso(), mode: 'local'
     };
   },
@@ -584,7 +720,7 @@ const LocalBackend = {
         return {
           id: u.id, name: u.name, role: u.role, leads: mine.length,
           trippings: mine.filter((l) => l.trippingDate && BOOKED_STATUSES.includes(l.status)).length,
-          reserved: mine.filter((l) => l.status === 'Reserved').length,
+          reserved: mine.filter((l) => l.status === 'Reserved' || l.status === 'Docs/Loan Processing').length,
           closed: mine.filter((l) => l.status === 'Closed').length
         };
       })
@@ -686,9 +822,19 @@ const LocalBackend = {
     const agent = db.users.find((u) => u.id === agentId && u.active);
     if (!agent) throw new Error('Assigned agent not found.');
     const prop = db.properties.find((x) => x.id === p.propertyId);
-    const status = LEAD_STATUSES.includes(p.status) ? p.status : 'New Inquiry';
+    const pStatus = normStatus(p.status);
+    const status = LEAD_STATUSES.includes(pStatus) ? pStatus : 'New Inquiry';
     const trip = /^\d{4}-\d{2}-\d{2}$/.test(String(p.trippingDate || '').slice(0, 10)) ? String(p.trippingDate).slice(0, 10) : '';
     const tripTime = trip && /^\d{2}:\d{2}$/.test(String(p.trippingTime || '').slice(0, 5)) ? String(p.trippingTime).slice(0, 5) : '';
+    const has = (k) => Object.prototype.hasOwnProperty.call(p, k);
+    const oldTripStatus = lead ? String(lead.trippingStatus || '') : '';
+    let tripStatus = has('trippingStatus') ? String(p.trippingStatus || '') : oldTripStatus;
+    if (tripStatus && !TRIP_STATUSES.includes(tripStatus)) tripStatus = '';
+    if (lead && lead.trippingDate && trip && trip !== lead.trippingDate && tripStatus === oldTripStatus) tripStatus = 'Rescheduled';
+    if (!trip) tripStatus = '';
+    const followRaw = has('nextFollowUp') ? String(p.nextFollowUp || '').slice(0, 10) : (lead ? String(lead.nextFollowUp || '') : '');
+    const nextFollowUp = /^\d{4}-\d{2}-\d{2}$/.test(followRaw) ? followRaw : '';
+    const followUpNote = has('followUpNote') ? this.clean(p.followUpNote, 300) : (lead ? String(lead.followUpNote || '') : '');
     const now = nowIso();
     const oldStatus = lead ? lead.status : null;
     const oldAgent = lead ? lead.agentId : null;
@@ -702,6 +848,9 @@ const LocalBackend = {
       status,
       trippingDate: trip,
       trippingTime: tripTime,
+      trippingStatus: tripStatus,
+      nextFollowUp,
+      followUpNote,
       agentId: agent.id,
       agentName: agent.name,
       notes: this.clean(p.notes, 1500),
@@ -714,7 +863,88 @@ const LocalBackend = {
     } else {
       if (oldStatus !== status) this.systemChat(db, rec.id, user.name + ' moved this deal to ' + status + '.');
       if (oldAgent !== agent.id) this.systemChat(db, rec.id, user.name + ' assigned this deal to ' + agent.name + '.');
+      if (tripStatus && tripStatus !== oldTripStatus) this.systemChat(db, rec.id, user.name + ' marked the tripping as ' + tripStatus + '.');
     }
+    if (BUYER_LEAD_STATUSES.includes(status)) this.ensureBuyer(db, rec, user.name);
+    return rec;
+  },
+
+  ensureBuyer(db, lead, byName) {
+    db.buyers = db.buyers || [];
+    db.requirements = db.requirements || [];
+    const existing = db.buyers.find((b) => b.leadId === lead.id);
+    if (existing) return existing;
+    const now = nowIso();
+    const rec = {
+      id: 'B-' + lead.id, leadId: lead.id, unitBlockLot: '', reservationDate: isoDay(0),
+      tcp: 0, amountPaid: 0, dealStatus: lead.status === 'Closed' ? 'Complete DP / For Loan Take-Out' : 'Reserved',
+      commissionRate: 0, grossCommission: 0, deductions: 0, netCommission: 0, payoutStage: 'Pending Docs',
+      expectedPayoutDate: '', amountReleased: 0, notes: '', createdAt: now, updatedBy: byName, updatedAt: now
+    };
+    db.buyers.push(rec);
+    if (!db.requirements.some((r) => r.leadId === lead.id)) {
+      DEFAULT_REQUIREMENTS.forEach((name, i) => {
+        db.requirements.push({
+          id: 'R-' + lead.id + '-' + (i + 1), leadId: lead.id, name, status: 'Pending', dueDate: '', notes: '',
+          sortOrder: i + 1, active: true, updatedBy: byName, updatedAt: now
+        });
+      });
+    }
+    return rec;
+  },
+
+  buyerLead(db, leadId, user) {
+    const lead = db.leads.find((l) => l.id === leadId);
+    if (!lead) throw new Error('Buyer not found.');
+    if (!this.isLeader(user) && lead.agentId !== user.id) throw new Error('You can only update your own buyers.');
+    return lead;
+  },
+
+  saveBuyer(db, p, user) {
+    const money2 = (n) => Math.round(Math.max(num(n), 0) * 100) / 100;
+    const cleanDate = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '').slice(0, 10)) ? String(v).slice(0, 10) : '');
+    const lead = this.buyerLead(db, p.leadId, user);
+    const b = this.ensureBuyer(db, lead, user.name);
+    const oldDeal = b.dealStatus;
+    const oldStage = b.payoutStage;
+    b.unitBlockLot = this.clean(p.unitBlockLot, 120);
+    b.reservationDate = cleanDate(p.reservationDate);
+    b.tcp = money2(p.tcp);
+    b.amountPaid = money2(p.amountPaid);
+    if (DEAL_STATUSES.includes(p.dealStatus)) b.dealStatus = p.dealStatus;
+    b.commissionRate = Math.min(money2(p.commissionRate), 100);
+    b.grossCommission = b.commissionRate > 0 ? Math.round(b.tcp * b.commissionRate) / 100 : money2(p.grossCommission);
+    b.deductions = money2(p.deductions);
+    b.netCommission = Math.max(Math.round((b.grossCommission - b.deductions) * 100) / 100, 0);
+    if (PAYOUT_STAGES.includes(p.payoutStage)) b.payoutStage = p.payoutStage;
+    b.expectedPayoutDate = cleanDate(p.expectedPayoutDate);
+    b.amountReleased = money2(p.amountReleased);
+    if (b.payoutStage === 'Released' && b.amountReleased === 0) b.amountReleased = b.netCommission;
+    b.notes = this.clean(p.notes, 1500);
+    b.updatedBy = user.name;
+    b.updatedAt = nowIso();
+    if (oldDeal !== b.dealStatus) this.systemChat(db, lead.id, user.name + ' set the buyer status to ' + b.dealStatus + '.');
+    if (oldStage !== b.payoutStage) this.systemChat(db, lead.id, user.name + ' moved the commission to ' + b.payoutStage + '.');
+    return b;
+  },
+
+  saveRequirement(db, p, user) {
+    db.requirements = db.requirements || [];
+    const existing = p.id ? db.requirements.find((r) => r.id === p.id) : null;
+    if (p.id && !existing) throw new Error('Requirement not found.');
+    const lead = this.buyerLead(db, existing ? existing.leadId : p.leadId, user);
+    const name = this.clean(p.name, 120);
+    if (!name) throw new Error('Requirement name is required.');
+    const mine = db.requirements.filter((r) => r.leadId === lead.id);
+    const rec = existing || { id: uid('R'), leadId: lead.id, sortOrder: mine.reduce((m, r) => Math.max(m, num(r.sortOrder)), 0) + 1 };
+    rec.name = name;
+    rec.status = REQ_STATUSES.includes(p.status) ? p.status : 'Pending';
+    rec.dueDate = /^\d{4}-\d{2}-\d{2}$/.test(String(p.dueDate || '').slice(0, 10)) ? String(p.dueDate).slice(0, 10) : '';
+    rec.notes = this.clean(p.notes, 500);
+    rec.active = toBool(p.active, true);
+    rec.updatedBy = user.name;
+    rec.updatedAt = nowIso();
+    if (!existing) db.requirements.push(rec);
     return rec;
   },
 
@@ -817,6 +1047,55 @@ function apiMode() {
   return apiUrl() ? 'sheets' : 'local';
 }
 
+/* Team link: ?team=<Web App ID> (or a full /exec URL) picks the team's Google Sheet on this phone. */
+function teamIdOf(url) {
+  const m = String(url || '').match(/\/macros\/s\/([A-Za-z0-9_-]+)\/exec/);
+  return m ? m[1] : '';
+}
+function teamLink() {
+  const id = teamIdOf(apiUrl());
+  return id ? location.origin + location.pathname + '?team=' + id : '';
+}
+function applyTeamParam() {
+  const params = new URLSearchParams(location.search);
+  const raw = (params.get('team') || '').trim();
+  if (!params.has('team')) return;
+  let url = '';
+  if (/^https:\/\/script\.google(usercontent)?\.com\//.test(raw)) url = raw;
+  else if (/^[A-Za-z0-9_-]{20,}$/.test(raw)) url = 'https://script.google.com/macros/s/' + raw + '/exec';
+  if (url && url !== apiUrl()) {
+    localStorage.setItem(CONFIG.API_URL_KEY, url);
+    localStorage.removeItem(CONFIG.TEAM_NAME_KEY);
+    clearSession();
+  }
+  params.delete('team');
+  const rest = params.toString();
+  history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
+  if (!url && raw) setTimeout(() => toast('Mali ang team link. Hingin ulit sa Team Leader.', 'error'), 300);
+}
+function cachedTeamName() {
+  try {
+    const c = JSON.parse(localStorage.getItem(CONFIG.TEAM_NAME_KEY) || 'null');
+    return c && c.url === apiUrl() ? c.name : '';
+  } catch (e) { return ''; }
+}
+function setTeamName(name) {
+  if (!name) return;
+  state.teamName = name;
+  localStorage.setItem(CONFIG.TEAM_NAME_KEY, JSON.stringify({ url: apiUrl(), name }));
+  document.title = name + ' · Ahente';
+}
+async function loadTeamName() {
+  try {
+    const res = await Api.raw('ping');
+    if (res && res.ok && res.teamName) {
+      setTeamName(res.teamName);
+      const el = $('#loginTeam');
+      if (el) el.textContent = res.teamName;
+    }
+  } catch (e) { /* offline: keep the saved name */ }
+}
+
 const Api = {
   async raw(action, payload = {}, token = '', urlOverride) {
     const url = urlOverride !== undefined ? urlOverride : apiUrl();
@@ -833,9 +1112,15 @@ const Api = {
         redirect: 'follow'
       });
     } catch (e) {
-      throw new Error('Cannot reach the Google Sheet. Check your internet or the Web App URL.');
+      const err = new Error('Walang internet o hindi maabot ang Google Sheet. Subukan ulit mamaya.');
+      err.offline = true;
+      throw err;
     }
-    if (!response.ok) throw new Error('Server error (' + response.status + '). Check your Apps Script deployment.');
+    if (!response.ok) {
+      const err = new Error('Server error (' + response.status + '). Check your Apps Script deployment.');
+      err.offline = response.status >= 500;
+      throw err;
+    }
     const text = await response.text();
     try {
       return JSON.parse(text);
@@ -846,6 +1131,12 @@ const Api = {
   async call(action, payload = {}) {
     const res = await this.raw(action, payload, state.token || '');
     if (!res || !res.ok) {
+      if (res && res.code === 'PAUSED') {
+        state.paused = true;
+        state.license = Object.assign({}, state.license, { state: 'paused' });
+        closeModal(true);
+        render();
+      }
       if (res && res.code === 'AUTH') {
         clearSession();
         state.user = null;
@@ -872,11 +1163,61 @@ const state = {
   showAllAnn: false,
   proj: { search: '', chip: 'all', openId: '' },
   leadsView: { status: 'All', search: '', agent: 'All' },
-  calc: { unitId: '', show: 'both', tcp: 2500000, rf: 20000, dpPercent: 10, dpMonths: 24, pagibigRate: CONFIG.PAGIBIG_RATE, bankRate: CONFIG.BANK_RATE },
+  buyersView: { deal: 'Active', pay: 'All', search: '', agent: 'All' },
+  reqLeadId: null,
+  calc: loadCalc(),
+  showAllDue: false,
+  scriptPick: null,
+  offline: false,
+  syncedAt: '',
   cal: { month: isoDay(0).slice(0, 7), day: isoDay(0), agent: 'All' },
   dealId: null,
-  chatTimer: null
+  chatTimer: null,
+  teamName: '',
+  license: { state: 'off' },
+  paused: false
 };
+
+function defaultCalc() {
+  return { unitId: '', show: 'all', forName: '', tcp: 2500000, rf: 20000, dpPercent: 10, dpMonths: 24, pagibigRate: CONFIG.PAGIBIG_RATE, bankRate: CONFIG.BANK_RATE, inhouseRate: CONFIG.INHOUSE_RATE };
+}
+/* The calculator remembers its last inputs on this phone (works offline). */
+function loadCalc() {
+  const c = defaultCalc();
+  try {
+    const saved = JSON.parse(localStorage.getItem(CONFIG.CALC_KEY) || 'null');
+    if (saved && typeof saved === 'object') Object.assign(c, saved);
+  } catch (e) { /* ignore */ }
+  if (!['pagibig', 'bank', 'inhouse', 'all'].includes(c.show)) c.show = 'all';
+  return c;
+}
+function saveCalc() {
+  try { localStorage.setItem(CONFIG.CALC_KEY, JSON.stringify(state.calc)); } catch (e) { /* storage full: skip */ }
+}
+
+/* Last data from the Sheet, kept on this phone so the app opens fast and works with weak signal. */
+function cacheOwner() { return apiUrl() + '|' + (state.user ? state.user.id : ''); }
+function saveDataCache(d) {
+  if (apiMode() !== 'sheets' || !state.user || !d || d.paused) return;
+  const pack = (data) => JSON.stringify({ owner: cacheOwner(), at: nowIso(), data });
+  try {
+    localStorage.setItem(CONFIG.DATA_CACHE_KEY, pack(d));
+  } catch (e) {
+    // Phone storage is full: keep everything except the chat history.
+    try { localStorage.setItem(CONFIG.DATA_CACHE_KEY, pack(Object.assign({}, d, { chats: [] }))); } catch (e2) { localStorage.removeItem(CONFIG.DATA_CACHE_KEY); }
+  }
+}
+function loadDataCache() {
+  try {
+    const c = JSON.parse(localStorage.getItem(CONFIG.DATA_CACHE_KEY) || 'null');
+    if (c && c.owner === cacheOwner() && c.data) return c;
+  } catch (e) { /* ignore */ }
+  return null;
+}
+function clearDataCache() { localStorage.removeItem(CONFIG.DATA_CACHE_KEY); }
+function setOffline(v) {
+  if (state.offline !== !!v) { state.offline = !!v; state.fullRender = true; }
+}
 
 function isLeader() { return !!state.user && state.user.role === 'Team Leader'; }
 function propertyById(id) { return state.data.properties.find((p) => p.id === id); }
@@ -884,30 +1225,44 @@ function leadById(id) { return state.data.leads.find((l) => l.id === id); }
 function projectNameOf(lead) { const p = propertyById(lead.propertyId); return p ? p.projectName : (lead.projectName || 'Undecided'); }
 
 function saveSession() {
-  localStorage.setItem(CONFIG.SESSION_KEY, JSON.stringify({ token: state.token, user: state.user, mode: apiMode() }));
+  localStorage.setItem(CONFIG.SESSION_KEY, JSON.stringify({ token: state.token, user: state.user, mode: apiMode(), url: apiUrl() }));
 }
 function loadSession() {
   try {
     const s = JSON.parse(localStorage.getItem(CONFIG.SESSION_KEY) || 'null');
-    if (s && s.token && s.user && s.mode === apiMode()) return s;
+    // Sessions from v1.2 have no url: keep them (same team), so nobody is logged out by the update.
+    if (s && s.token && s.user && s.mode === apiMode() && (s.url === undefined || s.url === apiUrl())) return s;
   } catch (e) { /* ignore */ }
   return null;
 }
 function clearSession() {
   localStorage.removeItem(CONFIG.SESSION_KEY);
 }
-function applyData(d) {
+function applyData(d, fromCache) {
   if (!d) return;
+  if (!fromCache) {
+    saveDataCache(d);
+    setOffline(false);
+    state.syncedAt = nowIso();
+  }
   state.data = {
     properties: d.properties || [],
     units: d.units || [],
-    leads: d.leads || [],
+    leads: (d.leads || []).map((l) => Object.assign(l, { status: normStatus(l.status) })),
+    buyers: d.buyers || [],
+    requirements: d.requirements || [],
     chats: d.chats || [],
     announcements: d.announcements || [],
     agents: d.agents || [],
     leaderboard: d.leaderboard || [],
     team: d.team || []
   };
+  const before = state.paused + '|' + (state.license && state.license.state) + '|' + state.teamName;
+  if (d.teamName) setTeamName(d.teamName);
+  state.license = d.license || { state: 'off' };
+  state.paused = !!d.paused;
+  // Paused screen, subscription banner or team name changed: redraw the whole screen, not just the tab.
+  if (before !== state.paused + '|' + state.license.state + '|' + state.teamName) state.fullRender = true;
   if (d.user) { state.user = d.user; saveSession(); }
 }
 
@@ -995,6 +1350,7 @@ async function mutate(action, payload, okMsg, loadingText = 'Saving...') {
     return res;
   } catch (err) {
     hideLoading();
+    if (err.offline) { setOffline(true); renderMain(); }
     toast(err.message, 'error');
     return null;
   }
@@ -1024,6 +1380,7 @@ function computeLoan(input) {
   const dpMonths = Math.max(Math.round(num(input.dpMonths)), 0);
   const pagibigRate = num(input.pagibigRate);
   const bankRate = num(input.bankRate);
+  const inhouseRate = num(input.inhouseRate === undefined ? CONFIG.INHOUSE_RATE : input.inhouseRate);
   const downpayment = tcp * dpPercent / 100;
   const netDownpayment = Math.max(downpayment - rf, 0);
   const monthlyEquity = dpMonths > 0 ? netDownpayment / dpMonths : netDownpayment;
@@ -1033,9 +1390,10 @@ function computeLoan(input) {
     return { years, monthly, income: monthly / CONFIG.INCOME_RULE };
   };
   return {
-    tcp, rf, dpPercent, dpMonths, pagibigRate, bankRate, downpayment, netDownpayment, monthlyEquity, loanable,
+    tcp, rf, dpPercent, dpMonths, pagibigRate, bankRate, inhouseRate, downpayment, netDownpayment, monthlyEquity, loanable,
     pagibig: CONFIG.PAGIBIG_TERMS.map(row(pagibigRate)),
     bank: CONFIG.BANK_TERMS.map(row(bankRate)),
+    inhouse: CONFIG.INHOUSE_TERMS.map(row(inhouseRate)),
     overPagibigCap: loanable > CONFIG.PAGIBIG_MAX_LOAN
   };
 }
@@ -1045,7 +1403,7 @@ function unitsOf(propertyId, includeHidden) {
   return (state.data.units || []).filter((u) => u.propertyId === propertyId && (includeHidden || u.status !== 'Hidden'));
 }
 function unitLoan(u) {
-  return computeLoan({ tcp: u.tcp, rf: u.reservationFee, dpPercent: u.dpPercent, dpMonths: u.dpMonths, pagibigRate: state.calc.pagibigRate, bankRate: state.calc.bankRate });
+  return computeLoan({ tcp: u.tcp, rf: u.reservationFee, dpPercent: u.dpPercent, dpMonths: u.dpMonths, pagibigRate: state.calc.pagibigRate, bankRate: state.calc.bankRate, inhouseRate: state.calc.inhouseRate });
 }
 function unitSpecs(u) {
   const out = [];
@@ -1079,8 +1437,10 @@ function computationText(c) {
   const u = unitById(state.calc.unitId);
   const p = u ? propertyById(u.propertyId) : null;
   const show = state.calc.show;
+  const has = (k) => show === 'all' || show === k;
   const lines = [];
-  lines.push('LOAN COMPUTATION' + (show === 'pagibig' ? ' (PAG-IBIG)' : show === 'bank' ? ' (BANK FINANCING)' : ''));
+  lines.push('SAMPLE COMPUTATION' + ({ pagibig: ' (PAG-IBIG)', bank: ' (BANK FINANCING)', inhouse: ' (IN-HOUSE FINANCING)' }[show] || ''));
+  if (String(state.calc.forName || '').trim()) lines.push('Para kay: ' + String(state.calc.forName).trim());
   if (p) {
     lines.push('Project: ' + p.projectName);
     if (p.location) lines.push('Location: ' + p.location);
@@ -1098,7 +1458,7 @@ function computationText(c) {
   lines.push('Net Downpayment: ' + plainPeso(c.netDownpayment));
   lines.push('Monthly Equity: ' + plainPeso(c.monthlyEquity) + (c.dpMonths > 0 ? ' for ' + c.dpMonths + ' months' : ' one-time'));
   lines.push('Loanable Amount (' + Math.round((100 - c.dpPercent) * 100) / 100 + ' percent): ' + plainPeso(c.loanable));
-  if (show !== 'bank') {
+  if (has('pagibig')) {
     lines.push('');
     lines.push('PAG-IBIG HOUSING LOAN at ' + c.pagibigRate + ' percent per year');
     c.pagibig.forEach((r) => {
@@ -1107,7 +1467,7 @@ function computationText(c) {
     });
     if (c.overPagibigCap) lines.push('Note: Pag-IBIG max loan is PHP 6,000,000. The excess needs bigger downpayment or bank financing.');
   }
-  if (show !== 'pagibig') {
+  if (has('bank')) {
     lines.push('');
     lines.push('BANK FINANCING at ' + c.bankRate + ' percent per year');
     c.bank.forEach((r) => {
@@ -1115,14 +1475,280 @@ function computationText(c) {
       lines.push('Required gross income: ' + plainPeso(r.income) + ' per month');
     });
   }
+  if (has('inhouse')) {
+    lines.push('');
+    lines.push('IN-HOUSE FINANCING at ' + c.inhouseRate + ' percent per year');
+    c.inhouse.forEach((r) => {
+      lines.push(r.years + (r.years === 1 ? ' year: ' : ' years: ') + plainPeso(r.monthly) + ' per month');
+      lines.push('Suggested gross income: ' + plainPeso(r.income) + ' per month');
+    });
+  }
   lines.push('');
   lines.push('Required income is based on the 30 percent rule (amortization should be at most 30 percent of gross monthly income).');
-  lines.push('This is an estimate only. Final amounts depend on Pag-IBIG or bank approval and current rates.');
+  lines.push('This is an estimate only. Final amounts depend on ' + (show === 'inhouse' ? 'the developer' : show === 'pagibig' ? 'Pag-IBIG' : show === 'bank' ? 'bank' : 'Pag-IBIG, bank or developer') + ' approval and current rates.');
   if (state.user) {
     lines.push('');
-    lines.push('Prepared by: ' + state.user.name + (state.user.phone ? ' (' + state.user.phone + ')' : ''));
+    lines.push('Prepared by: ' + state.user.name);
+    if (state.user.phone) lines.push('Contact: ' + state.user.phone);
+    if (state.teamName) lines.push(state.teamName);
   }
   return plainText(lines.join('\n'));
+}
+
+/* ============================== DUE TODAY ================================ */
+
+function addDays(iso, n) {
+  const p = String(iso).slice(0, 10).split('-').map(Number);
+  const d = new Date(p[0], p[1] - 1, p[2] + n);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+/** What needs attention today, one row per lead. rank 1 = most urgent. A future follow-up date snoozes follow-up items. */
+function dueItems() {
+  const today = isoDay(0);
+  const tomorrow = isoDay(1);
+  const out = [];
+  state.data.leads.forEach((l) => {
+    const reasons = [];
+    const ts = l.trippingStatus || '';
+    const snoozed = !!l.nextFollowUp && l.nextFollowUp > today;
+    const preReserve = ['New Inquiry', 'Computed/Quoted', 'Scheduled Tripping'].includes(l.status);
+    if (l.trippingDate && preReserve) {
+      if (l.trippingDate === today && ts !== 'Showed Up' && ts !== 'No-Show') {
+        reasons.push({ rank: 1, text: 'Tripping ngayon' + (l.trippingTime ? ', ' + fmtTime12(l.trippingTime) : ''), cls: 'bg-amber-100 text-amber-800', script: 'tripReminder' });
+      } else if (l.trippingDate === tomorrow && ts !== 'No-Show') {
+        reasons.push({ rank: 2, text: 'Tripping bukas: i-remind' + (ts === 'Confirmed' ? '' : ' at i-confirm'), cls: 'bg-amber-50 text-amber-800', script: 'tripReminder' });
+      } else if (l.trippingDate < today && !snoozed) {
+        if (ts === 'Showed Up') reasons.push({ rank: 3, text: 'Follow-up after tripping', cls: 'bg-violet-100 text-violet-800', script: 'afterTrip' });
+        else if (ts === 'No-Show') reasons.push({ rank: 4, text: 'No-show: alukin ng bagong schedule', cls: 'bg-rose-100 text-rose-700', script: 'noShow' });
+        else reasons.push({ rank: 4, text: 'Tapos na ang tripping: Showed Up o No-Show?', cls: 'bg-slate-200 text-slate-700', script: 'afterTrip' });
+      }
+    }
+    if (l.nextFollowUp && l.nextFollowUp <= today && l.status !== 'Closed') {
+      const late = l.nextFollowUp < today;
+      reasons.push({
+        rank: late ? 2 : 3,
+        text: (late ? 'Late follow-up (' + shortDate(l.nextFollowUp) + ')' : 'Follow-up ngayon') + (l.followUpNote ? ': ' + l.followUpNote : ''),
+        cls: late ? 'bg-rose-100 text-rose-700' : 'bg-sky-100 text-sky-800', script: defaultScriptId(l)
+      });
+    }
+    if (isBuyerLead(l) && !isCancelled(buyerOf(l.id)) && !snoozed) {
+      const open = openReqs(l.id);
+      const lacking = open.filter((r) => r.status === 'Lacking / Re-upload').length;
+      const due = open.filter((r) => r.dueDate && r.dueDate <= today).length;
+      const b = buyerOf(l.id);
+      const waiting = open.length > 0 && !open.some((r) => r.dueDate) && !!b.reservationDate && b.reservationDate <= addDays(today, -3);
+      if (lacking || due || waiting) {
+        const parts = [lacking ? lacking + ' lacking' : '', due ? due + ' due na' : '', !lacking && !due ? open.length + ' pending' : ''].filter(Boolean);
+        reasons.push({ rank: lacking || due ? 2 : 5, text: 'Docs: ' + parts.join(', '), cls: 'bg-orange-100 text-orange-800', script: 'docs' });
+      }
+    }
+    if (reasons.length) {
+      reasons.sort((a, b) => a.rank - b.rank);
+      out.push({ lead: l, reasons, rank: reasons[0].rank });
+    }
+  });
+  return out.sort((a, b) => (a.rank - b.rank) || String(a.lead.trippingTime || '99').localeCompare(String(b.lead.trippingTime || '99')) || a.lead.clientName.localeCompare(b.lead.clientName));
+}
+
+function dueTodayView() {
+  const items = dueItems();
+  const shown = state.showAllDue ? items : items.slice(0, 5);
+  return `
+    <div class="bg-white rounded-3xl shadow-sm border-2 ${items.length ? 'border-rose-200' : 'border-emerald-100'} overflow-hidden">
+      <div class="flex items-center gap-2 px-4 pt-4 pb-2">
+        <span class="w-9 h-9 rounded-xl ${items.length ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'} flex items-center justify-center">${icon('bell', 'w-5 h-5')}</span>
+        <div class="flex-1 min-w-0">
+          <h3 class="font-extrabold text-slate-900 leading-tight">Due Today</h3>
+          <p class="text-[11px] text-slate-500">${isLeader() ? 'Buong team' : 'Ang iyong mga kailangang gawin'} · ${esc(fmtDate(isoDay(0)))}</p>
+        </div>
+        <span class="text-sm font-extrabold rounded-full px-3 py-1 ${items.length ? 'bg-rose-600 text-white' : 'bg-emerald-100 text-emerald-800'}">${items.length}</span>
+      </div>
+      ${items.length ? `
+      <div class="divide-y divide-slate-100">
+        ${shown.map((it) => {
+          const l = it.lead;
+          return `
+          <div class="flex items-stretch">
+            <button type="button" data-action="openDeal" data-id="${esc(l.id)}" class="flex-1 min-w-0 text-left px-4 py-3 active:bg-slate-50">
+              <div class="font-bold text-sm text-slate-900 truncate">${esc(l.clientName)}</div>
+              <div class="text-[11px] text-slate-500 truncate">${esc(projectNameOf(l))}${isLeader() ? ' · ' + esc(firstName(l.agentName)) : ''}</div>
+              <div class="flex flex-wrap gap-1 mt-1.5">${it.reasons.map((r) => `<span class="text-[10px] font-bold rounded-full px-2 py-0.5 ${r.cls}">${esc(r.text)}</span>`).join('')}</div>
+            </button>
+            <button type="button" data-action="openScripts" data-id="${esc(l.id)}" data-script="${esc(it.reasons[0].script || '')}" class="shrink-0 w-16 flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold text-emerald-700 border-l border-slate-100 active:bg-emerald-50" aria-label="Message script">${icon('chat', 'w-5 h-5')}Message</button>
+          </div>`;
+        }).join('')}
+      </div>
+      ${items.length > 5 ? `<button type="button" data-action="toggleDue" class="w-full text-sm font-semibold text-emerald-700 py-2.5 border-t border-slate-100">${state.showAllDue ? 'Show less' : 'Show all ' + items.length}</button>` : ''}` : `
+      <p class="px-4 pb-4 text-sm text-slate-500">Ayos! Walang kailangang i-follow up ngayon.</p>`}
+    </div>`;
+}
+
+/* ============================== MESSAGE SCRIPTS ========================== */
+/* Polite Taglish messages per stage. No pressure, no "last slot" lines.     */
+
+const SCRIPT_DEFS = [
+  { id: 'newInquiry', stage: 'New Inquiry', title: 'Salamat sa inquiry' },
+  { id: 'computed', stage: 'Computed/Quoted', title: 'Follow-up sa computation' },
+  { id: 'tripReminder', stage: 'Scheduled Tripping', title: 'Paalala bago ang tripping' },
+  { id: 'afterTrip', stage: 'Scheduled Tripping', title: 'Salamat sa pag-tripping' },
+  { id: 'noShow', stage: 'Scheduled Tripping', title: 'Bagong schedule (no-show)' },
+  { id: 'reserved', stage: 'Reserved', title: 'Congrats at documents' },
+  { id: 'docs', stage: 'Reserved', title: 'Paalala sa kulang na docs', buyerOnly: true },
+  { id: 'docsLoan', stage: 'Docs/Loan Processing', title: 'Update sa loan processing' },
+  { id: 'closed', stage: 'Closed', title: 'Salamat at referral' }
+];
+
+function defaultScriptId(l) {
+  const ts = l.trippingStatus || '';
+  switch (l.status) {
+    case 'Computed/Quoted': return 'computed';
+    case 'Scheduled Tripping':
+      if (ts === 'Showed Up') return 'afterTrip';
+      if (ts === 'No-Show') return 'noShow';
+      return l.trippingDate && l.trippingDate < isoDay(0) ? 'afterTrip' : 'tripReminder';
+    case 'Reserved': return 'reserved';
+    case 'Docs/Loan Processing': return 'docsLoan';
+    case 'Closed': return 'closed';
+    default: return 'newInquiry';
+  }
+}
+
+function rfText(p) {
+  const fees = p ? unitsOf(p.id).map((u) => num(u.reservationFee)).filter((x) => x > 0) : [];
+  if (!fees.length) return '';
+  const lo = Math.min(...fees);
+  const hi = Math.max(...fees);
+  return lo === hi ? plainPesoWhole(lo) : plainPesoWhole(lo) + ' hanggang ' + plainPesoWhole(hi) + ', depende sa model';
+}
+
+function docLines(leadId) {
+  return openReqs(leadId).map((r) => '- ' + r.name + (r.status === 'Lacking / Re-upload' ? ' (paki-send po ulit)' : '') + (r.dueDate ? ' (kung kaya po bago ' + shortDate(r.dueDate) + ')' : ''));
+}
+
+function scriptText(id, l) {
+  const fn = firstName(l.clientName);
+  const me = state.user || { name: '' };
+  const meFirst = firstName(me.name);
+  const p = propertyById(l.propertyId);
+  const project = projectNameOf(l);
+  const b = buyerOf(l.id);
+  const unit = project + (b.unitBlockLot ? ', ' + b.unitBlockLot : '');
+  const sig = ['', 'Salamat po!', me.name].concat(me.phone ? [me.phone] : []);
+  const hi = 'Hi ' + fn + ', magandang araw po! Si ' + meFirst + ' po ito.';
+  const known = project && project !== 'Undecided';
+  let lines;
+  switch (id) {
+    case 'computed':
+      lines = [hi, '',
+        'Follow-up lang po sa sample computation' + (known ? ' ng ' + project : '') + '. Natanggap n\'yo po ba? Kung may gusto po kayong itanong, o ipa-compute ulit sa ibang model, downpayment o term, sabihin n\'yo lang po.', '',
+        'Kung gusto n\'yo pong makita mismo ang bahay at ang lugar, pwede rin po tayong mag-schedule ng site tripping sa araw na convenient sa inyo.'];
+      break;
+    case 'tripReminder': {
+      const loc = p && p.location ? p.location : '';
+      const fee = rfText(p);
+      lines = [hi, '', 'Paalala lang po sa site tripping natin:',
+        'Petsa: ' + (l.trippingDate ? shortDate(l.trippingDate) + (l.trippingTime ? ', ' + fmtTime12(l.trippingTime) : '') : '(ilagay ang petsa at oras)'),
+        'Project: ' + project];
+      if (loc) lines.push('Location: ' + loc);
+      if (known) lines.push('Map: https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(project + (loc ? ', ' + loc : '')));
+      lines.push('', 'Pakidala lang po ng 1 valid ID.' + (fee ? ' Kung magustuhan n\'yo po ang unit at gusto n\'yong mag-reserve, ang reservation fee po ay ' + fee + '.' : '') + ' Pero walang pressure po, tingnan lang muna natin ang lugar.', '',
+        'Kung may magbago po sa schedule, message lang po kayo para ma-adjust natin. See you po!');
+      break;
+    }
+    case 'afterTrip':
+      lines = ['Hi ' + fn + '! Si ' + meFirst + ' po ito. Salamat po ulit sa pagpunta sa ' + project + (l.trippingDate ? (l.trippingDate === isoDay(-1) ? ' kahapon' : ' noong ' + shortDate(l.trippingDate)) : '') + '. Sana po nagustuhan ninyo ang nakita ninyo.', '',
+        'May tanong po ba kayo tungkol sa unit, sa computation o sa requirements? Masaya po akong sagutin.', '',
+        'Kung pag-iisipan pa po ninyo, okay lang po. Message lang po kayo kapag ready na kayo, o kung gusto n\'yo ng bagong computation.'];
+      break;
+    case 'noShow':
+      lines = [hi, '',
+        'Hindi po tayo nagkita sa tripping sa ' + project + '. Sana po okay lang kayo.', '',
+        'Kung gusto n\'yo pa rin pong makita ang lugar, pwede po tayong mag-set ng bagong schedule. Anong araw at oras po ang pinaka-okay sa inyo?'];
+      break;
+    case 'reserved': {
+      const docs = docLines(l.id);
+      lines = ['Hi ' + fn + ', congratulations po ulit sa reservation ninyo sa ' + unit + '! Salamat po sa tiwala.', ''].concat(docs.length
+        ? ['Para tuloy-tuloy po ang processing, ito po ang mga documents na kailangan pa:'].concat(docs, ['', 'Pwede n\'yo pong i-send dito ang malinaw na picture o scan. Kung may tanong po kayo, message lang po anytime.'])
+        : ['Kumpleto na po ang documents ninyo. Ia-update ko po kayo sa susunod na hakbang.']);
+      break;
+    }
+    case 'docs':
+      return reminderText(l.id);
+    case 'docsLoan': {
+      const docs = docLines(l.id);
+      const via = { 'Pag-IBIG': ' sa Pag-IBIG', 'Bank': ' sa bank', 'In-House': ' sa developer (in-house)' }[l.financing] || '';
+      lines = [hi, '', 'Update lang po sa ' + unit + ': nasa document at loan processing na po tayo' + via + '.', ''].concat(docs.length
+        ? ['Ito na lang po ang kulang:'].concat(docs, [''])
+        : ['Kumpleto na po ang documents ninyo. Hinihintay na lang po natin ang approval.', '']);
+      lines.push('Ia-update ko po kayo agad kapag may balita. Kung may tanong po kayo, message lang po.');
+      break;
+    }
+    case 'closed':
+      lines = ['Hi ' + fn + '! Congratulations po ulit sa ' + unit + '! Salamat po sa tiwala at sa pasensya sa buong proseso.', '',
+        'Kung may kakilala po kayong naghahanap din ng bahay o lote, masaya po akong tumulong sa kanila. Walang obligasyon po.', '',
+        'Kung may kailangan pa po kayo, message lang po anytime.'];
+      break;
+    default:
+      lines = [hi, 'Salamat po sa inquiry ninyo' + (known ? ' sa ' + project : '') + '.', '',
+        'Para matulungan ko po kayo nang maayos, pwede ko po bang malaman:',
+        '- Mga magkano po ang kaya ninyong monthly?',
+        '- Pag-IBIG, bank o in-house po ba ang balak ninyong financing?',
+        '- Ilang kwarto po ang kailangan ng pamilya ninyo?', '',
+        'Padadalhan ko po kayo ng sample computation para makita ninyo ang monthly. Walang obligasyon po.'];
+  }
+  return lines.concat(sig).join('\n');
+}
+
+function scriptsView(leadId, pick) {
+  const l = leadById(leadId);
+  if (!l) return '';
+  const defs = SCRIPT_DEFS.filter((d) => !d.buyerOnly || isBuyerLead(l));
+  const cur = defs.some((d) => d.id === pick) ? pick : defaultScriptId(l);
+  const def = defs.find((d) => d.id === cur);
+  return `
+    ${modalHeader('Message Scripts', l.clientName + ' · ' + l.status)}
+    <div class="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+      <div class="flex gap-2 overflow-x-auto no-scrollbar -mx-5 px-5 pb-1">
+        ${defs.map((d) => `
+          <button type="button" data-action="pickScript" data-id="${esc(l.id)}" data-script="${d.id}" ${d.id === cur ? 'data-script-on' : ''} class="shrink-0 text-left rounded-2xl px-3 py-2 border ${d.id === cur ? 'bg-emerald-700 text-white border-emerald-700' : 'bg-white text-slate-700 border-slate-200'}">
+            <div class="text-[9px] font-bold uppercase opacity-70">${esc(d.stage)}</div>
+            <div class="text-xs font-bold">${esc(d.title)}</div>
+          </button>`).join('')}
+      </div>
+      <div>
+        <label class="label">${esc(def ? def.title : '')}</label>
+        <textarea id="scriptText" rows="13" class="field text-sm leading-relaxed">${esc(scriptText(cur, l))}</textarea>
+        <p class="text-[11px] text-slate-500 mt-1">Pwede mong i-edit bago i-copy. Galing sa lead ang pangalan, project at kulang na docs.</p>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <button type="button" data-action="copyScript" class="flex items-center justify-center gap-2 bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow active:scale-[.99]">${icon('copy')} Copy</button>
+        <button type="button" data-action="shareScript" class="flex items-center justify-center gap-2 bg-slate-800 text-white font-bold rounded-2xl py-3.5 shadow active:scale-[.99]">${icon('share')} Share</button>
+      </div>
+      <button type="button" data-action="openDeal" data-id="${esc(l.id)}" class="w-full text-sm font-semibold text-emerald-700 py-2">Back to Deal Room</button>
+    </div>`;
+}
+
+/** Scrolls the picked script chip into view (the chip row scrolls sideways on phones). */
+function showPickedScript() {
+  setTimeout(() => {
+    const on = document.querySelector('#modalRoot [data-script-on]');
+    if (!on) return;
+    const row = on.parentElement;
+    row.scrollLeft = on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2;
+  }, 30);
+}
+
+/** Opens the phone's share menu (Messenger, Viber...). Falls back to copy. */
+async function shareText(text) {
+  if (navigator.share) {
+    try { await navigator.share({ text }); return 'shared'; } catch (e) { if (e && e.name === 'AbortError') return 'cancel'; }
+  }
+  return (await copyText(text)) ? 'copied' : 'fail';
+}
+function shareToast(r) {
+  if (r === 'copied') toast('Copied. I-paste na sa Messenger o Viber.');
+  else if (r === 'fail') toast('Copy failed. Long-press to copy manually.', 'error');
 }
 
 /* ============================== VIEWS: LOGIN ============================= */
@@ -1144,7 +1770,7 @@ function loginView() {
       <div class="text-center mt-10">
         <img src="${ICON_URL}" alt="Ahente" class="w-20 h-20 rounded-[22px] shadow-xl mx-auto ring-4 ring-white/10">
         <h1 class="text-4xl font-extrabold text-white mt-4 tracking-tight">Ahente</h1>
-        <p class="text-gold-200 font-medium mt-1">Real Estate Team Workspace</p>
+        <p id="loginTeam" class="text-gold-200 font-semibold mt-1">${esc(state.teamName || 'Real Estate Team Workspace')}</p>
       </div>
 
       <form data-submit="login" class="bg-white rounded-3xl p-6 mt-8 shadow-2xl space-y-4" autocomplete="on">
@@ -1188,7 +1814,8 @@ const TABS = [
   { id: 'projects', label: 'Projects', icon: 'building' },
   { id: 'compute', label: 'Compute', icon: 'calculator' },
   { id: 'calendar', label: 'Calendar', icon: 'calendar' },
-  { id: 'leads', label: 'Leads', icon: 'users' }
+  { id: 'leads', label: 'Leads', icon: 'users' },
+  { id: 'buyers', label: 'Buyers', icon: 'key' }
 ];
 
 function shellView() {
@@ -1200,7 +1827,7 @@ function shellView() {
       <img src="${ICON_URL}" alt="" class="w-9 h-9 rounded-xl">
       <div class="flex-1 min-w-0">
         <div class="font-extrabold leading-tight tracking-tight">Ahente</div>
-        <div class="text-[11px] text-emerald-200 truncate">Real Estate Team Workspace</div>
+        <div class="text-[11px] text-emerald-200 truncate">${esc(state.teamName || 'Real Estate Team Workspace')}</div>
       </div>
       <span class="hidden min-[380px]:inline-flex text-[10px] font-bold uppercase tracking-wide px-2 py-1 rounded-full ${mode === 'sheets' ? 'bg-emerald-700 text-emerald-100' : 'bg-gold-500/30 text-gold-100'}">${mode === 'sheets' ? 'Sheets' : 'Local'}</span>
       <button type="button" data-action="openMenu" class="flex items-center gap-2 bg-white/10 hover:bg-white/15 rounded-full pl-1 pr-3 py-1 active:scale-95" aria-label="Menu">
@@ -1209,9 +1836,11 @@ function shellView() {
       </button>
     </div>
   </header>
+  ${licenseBanner()}
+  ${offlineBanner()}
   <main id="main" class="max-w-2xl mx-auto pb-nav">${tabView()}</main>
   <nav class="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 safe-bottom">
-    <div class="max-w-2xl mx-auto grid grid-cols-5">
+    <div class="max-w-2xl mx-auto grid grid-cols-6">
       ${TABS.map((t) => `
         <button type="button" data-action="tab" data-tab="${t.id}" class="nav-btn flex flex-col items-center justify-center gap-0.5 py-2.5 min-h-[60px] ${state.tab === t.id ? 'text-emerald-700' : 'text-slate-400'}">
           <span class="${state.tab === t.id ? 'bg-emerald-100' : ''} rounded-full px-4 py-1">${icon(t.icon, 'w-6 h-6')}</span>
@@ -1221,12 +1850,61 @@ function shellView() {
   </nav>`;
 }
 
+/* Subscription notice: only Team Leaders see "ending" and "grace". */
+function licenseBanner() {
+  const l = state.license || {};
+  if (!isLeader() || (l.state !== 'ending' && l.state !== 'grace')) return '';
+  const ending = l.state === 'ending';
+  const text = ending
+    ? (l.daysLeft === 0 ? 'Matatapos ngayong araw ang subscription ng team.' : 'Matatapos ang subscription ng team sa ' + l.daysLeft + ' araw (' + fmtDate(l.until) + ').')
+    : 'Tapos na ang subscription. Mapo-pause ang app sa ' + fmtDate(l.pauseOn) + '.';
+  return `
+  <div class="${ending ? 'bg-amber-100 text-amber-900' : 'bg-rose-600 text-white'} text-xs font-semibold">
+    <button type="button" data-action="openTeamSettings" class="max-w-2xl mx-auto w-full px-4 py-2 text-left">${esc(text)} <span class="underline">Details</span></button>
+  </div>`;
+}
+
+function offlineBanner() {
+  if (!state.offline) return '';
+  return `
+  <div class="bg-slate-800 text-white text-xs font-semibold">
+    <button type="button" data-action="syncNow" class="max-w-2xl mx-auto w-full px-4 py-2 text-left flex items-center gap-2">${icon('refresh', 'w-4 h-4 shrink-0')}
+      <span class="flex-1">Offline. ${state.syncedAt ? 'Huling sync: ' + esc(fmtStamp(state.syncedAt)) + '. Gumagana pa rin ang Projects at Compute.' : 'Wala pang data sa phone na ito.'}</span>
+      <span class="underline shrink-0">Try again</span>
+    </button>
+  </div>`;
+}
+
+function pausedView() {
+  const l = state.license || {};
+  return `
+  <div class="min-h-screen bg-gradient-to-b from-emerald-900 via-emerald-800 to-slate-900 safe-top">
+    <div class="max-w-md mx-auto px-5 py-16 text-center">
+      <img src="${ICON_URL}" alt="Ahente" class="w-20 h-20 rounded-[22px] shadow-xl mx-auto ring-4 ring-white/10">
+      <h1 class="text-3xl font-extrabold text-white mt-4">Ahente</h1>
+      <p class="text-gold-200 font-semibold mt-1">${esc(state.teamName || '')}</p>
+      <div class="bg-white rounded-3xl p-6 mt-8 shadow-2xl text-left space-y-3">
+        <div class="font-extrabold text-slate-900 text-lg">Naka-pause ang app</div>
+        <p class="text-sm text-slate-600 leading-relaxed">Tapos na ang subscription ng team ninyo, kaya naka-pause muna ang Ahente.</p>
+        ${isLeader() ? `
+        <p class="text-sm text-slate-600 leading-relaxed">Ligtas ang lahat ng data ninyo. Nasa sarili ninyong Google Sheet pa rin ito, at walang nabura.</p>
+        <p class="text-sm text-slate-600">Para ituloy, mag-message sa: <b>${esc(l.contact || '')}</b></p>
+        ${l.appId ? `<p class="text-[11px] text-slate-500 break-all">App ID: ${esc(l.appId)}</p>` : ''}` : `
+        <p class="text-sm text-slate-600 leading-relaxed">Pakisabihan ang Team Leader ninyo.</p>`}
+        <button type="button" data-action="refreshData" class="w-full bg-emerald-700 text-white font-bold rounded-2xl py-3 shadow">Check Again</button>
+        <button type="button" data-action="logout" class="w-full text-sm font-semibold text-slate-500 py-2">Log Out</button>
+      </div>
+    </div>
+  </div>`;
+}
+
 function tabView() {
   switch (state.tab) {
     case 'projects': return projectsView();
     case 'compute': return computeView();
     case 'calendar': return calendarView();
     case 'leads': return leadsView();
+    case 'buyers': return buyersView();
     default: return homeView();
   }
 }
@@ -1237,12 +1915,13 @@ function render() {
     app.innerHTML = loginView();
     return;
   }
-  app.innerHTML = shellView();
+  state.fullRender = false;
+  app.innerHTML = state.paused ? pausedView() : shellView();
 }
 
 function renderMain() {
   const main = $('#main');
-  if (!main) { render(); return; }
+  if (!main || state.fullRender) { render(); return; }
   main.innerHTML = tabView();
   document.querySelectorAll('.nav-btn').forEach((b) => {
     const active = b.dataset.tab === state.tab;
@@ -1268,7 +1947,7 @@ function dashboardStats() {
   return {
     active: leads.filter((l) => l.status !== 'Closed').length,
     trippings: leads.filter((l) => l.trippingDate && l.trippingDate >= start && l.trippingDate <= end).length,
-    reserved: leads.filter((l) => l.status === 'Reserved').length,
+    reserved: leads.filter((l) => l.status === 'Reserved' || l.status === 'Docs/Loan Processing').length,
     closed: leads.filter((l) => l.status === 'Closed').length
   };
 }
@@ -1301,6 +1980,8 @@ function homeView() {
       <p class="text-sm text-slate-500">${greeting()},</p>
       <h2 class="text-2xl font-extrabold text-slate-900 tracking-tight">${esc(firstName(state.user.name))}</h2>
     </div>
+
+    ${dueTodayView()}
 
     ${top ? `
     <div class="relative rounded-3xl p-5 text-white shadow-lg overflow-hidden ${top.priority === 'Urgent' ? 'bg-gradient-to-br from-gold-500 via-gold-600 to-amber-700' : 'bg-gradient-to-br from-emerald-700 to-emerald-900'}">
@@ -1344,8 +2025,8 @@ function homeView() {
       </div>
       <div class="grid grid-cols-2 gap-3">
         ${statCard('Total Active Leads', s.active, 'Not yet closed', 'bg-sky-100 text-sky-700', 'users', 'leads', 'All')}
-        ${statCard('Trippings This Week', s.trippings, 'Today to next 7 days', 'bg-amber-100 text-amber-700', 'calendar', 'leads', 'Tripping Scheduled')}
-        ${statCard('Reserved Units', s.reserved, 'Waiting for docs', 'bg-gold-100 text-gold-700', 'building', 'leads', 'Reserved')}
+        ${statCard('Trippings This Week', s.trippings, 'Today to next 7 days', 'bg-amber-100 text-amber-700', 'calendar', 'leads', 'Scheduled Tripping')}
+        ${statCard('Reserved Units', s.reserved, 'Reserved + Docs/Loan', 'bg-gold-100 text-gold-700', 'building', 'leads', 'Reserved')}
         ${statCard('Closed Sales', s.closed, 'Total closed', 'bg-emerald-100 text-emerald-700', 'trophy', 'leads', 'Closed')}
       </div>
     </div>
@@ -1567,9 +2248,10 @@ function unitCard(u) {
       <div class="mt-auto pt-3">
         <div class="pt-3 border-t border-slate-100">
           <div class="text-[10px] font-bold uppercase tracking-wide text-slate-400 mb-1.5">Compute monthly amortization</div>
-          <div class="grid grid-cols-2 gap-2">
+          <div class="grid grid-cols-3 gap-2">
             <button type="button" data-action="computeUnit" data-id="${esc(u.id)}" data-show="pagibig" class="inline-flex items-center justify-center gap-1.5 text-sm font-bold text-white bg-emerald-700 rounded-xl py-2.5 active:scale-95">${icon('calculator', 'w-4 h-4')} Pag-IBIG</button>
             <button type="button" data-action="computeUnit" data-id="${esc(u.id)}" data-show="bank" class="inline-flex items-center justify-center gap-1.5 text-sm font-bold text-white bg-slate-800 rounded-xl py-2.5 active:scale-95">${icon('calculator', 'w-4 h-4')} Bank</button>
+            <button type="button" data-action="computeUnit" data-id="${esc(u.id)}" data-show="inhouse" class="inline-flex items-center justify-center gap-1.5 text-sm font-bold text-white bg-orange-600 rounded-xl py-2.5 active:scale-95">${icon('calculator', 'w-4 h-4')} In-House</button>
           </div>
         </div>
       </div>
@@ -1601,7 +2283,7 @@ function computeView() {
   <section class="p-4 space-y-4 fade-in">
     <div>
       <h2 class="text-xl font-extrabold text-slate-900 tracking-tight">Loan Calculator</h2>
-      <p class="text-xs text-slate-500">Pag-IBIG at Bank computation para sa client mo</p>
+      <p class="text-xs text-slate-500">Pag-IBIG, Bank at In-House computation para sa client mo</p>
     </div>
     ${u ? `
     <div class="bg-emerald-900 text-white rounded-2xl p-4 flex items-center gap-3">
@@ -1612,14 +2294,18 @@ function computeView() {
       </div>
       ${p ? `<button type="button" data-action="viewProject" data-id="${esc(p.id)}" class="text-xs font-bold bg-white/10 rounded-full px-3 py-2 shrink-0">View Models</button>` : ''}
     </div>` : ''}
-    <div class="bg-slate-200/70 rounded-2xl p-1 flex gap-1">${showBtn('pagibig', 'Pag-IBIG')}${showBtn('bank', 'Bank')}${showBtn('both', 'Both')}</div>
+    <div class="bg-slate-200/70 rounded-2xl p-1 flex gap-1">${showBtn('pagibig', 'Pag-IBIG')}${showBtn('bank', 'Bank')}${showBtn('inhouse', 'In-House')}${showBtn('all', 'All')}</div>
     <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-100 space-y-3">
       <div>
-        <label class="label">Model unit</label>
+        <label class="label">Project at model</label>
         <select data-change="calcUnit" class="field">
           <option value="">Manual input mode</option>
           ${groups}
         </select>
+      </div>
+      <div>
+        <label class="label">Para kay (optional)</label>
+        <input data-input="calcName" value="${esc(k.forName || '')}" maxlength="80" class="field" placeholder="Pangalan ng client">
       </div>
       <div class="grid grid-cols-2 gap-3">
         ${input('tcp', 'Total Contract Price', k.tcp, 'PHP')}
@@ -1632,6 +2318,7 @@ function computeView() {
         <div class="grid grid-cols-2 gap-3 mt-2">
           ${input('pagibigRate', 'Pag-IBIG rate', k.pagibigRate, '%')}
           ${input('bankRate', 'Bank rate', k.bankRate, '%')}
+          ${input('inhouseRate', 'In-House rate', k.inhouseRate, '%')}
         </div>
       </details>
     </div>
@@ -1672,11 +2359,25 @@ function calcResultsView() {
       ${box('Loanable Amount', peso(c.loanable), (Math.round((100 - c.dpPercent) * 100) / 100) + '% of TCP', 'bg-emerald-50 text-emerald-900')}
       ${box('Total Contract Price', peso(c.tcp), 'Reservation ' + peso(c.rf), 'bg-white border border-slate-100 text-slate-900')}
     </div>
-    ${show !== 'bank' && c.overPagibigCap ? `<div class="text-xs bg-rose-50 text-rose-700 rounded-xl p-3 font-medium">Lampas sa Pag-IBIG max loan na ${pesoWhole(CONFIG.PAGIBIG_MAX_LOAN)}. Kailangan ng mas malaking downpayment o bank financing.</div>` : ''}
-    ${show !== 'bank' ? table('Pag-IBIG Housing Loan', c.pagibigRate, c.pagibig, 'bg-emerald-700 text-white') : ''}
-    ${show !== 'pagibig' ? table('Bank Financing', c.bankRate, c.bank, 'bg-slate-800 text-white') : ''}
+    ${(show === 'pagibig' || show === 'all') && c.overPagibigCap ? `<div class="text-xs bg-rose-50 text-rose-700 rounded-xl p-3 font-medium">Lampas sa Pag-IBIG max loan na ${pesoWhole(CONFIG.PAGIBIG_MAX_LOAN)}. Kailangan ng mas malaking downpayment o bank financing.</div>` : ''}
+    ${show === 'pagibig' || show === 'all' ? table('Pag-IBIG Housing Loan', c.pagibigRate, c.pagibig, 'bg-emerald-700 text-white') : ''}
+    ${show === 'bank' || show === 'all' ? table('Bank Financing', c.bankRate, c.bank, 'bg-slate-800 text-white') : ''}
+    ${show === 'inhouse' || show === 'all' ? table('In-House Financing', c.inhouseRate, c.inhouse, 'bg-orange-600 text-white') : ''}
     <p class="text-[11px] text-slate-500 px-1 leading-relaxed">Required Gross Monthly Income uses the 30 percent rule: the monthly amortization should be at most 30 percent of the client's gross income. Estimates only.</p>
-    <button type="button" data-action="copyCalc" class="w-full flex items-center justify-center gap-2 bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow-lg shadow-emerald-900/20 active:scale-[.99]">${icon('copy')} Copy Computation</button>
+    <div class="rounded-3xl overflow-hidden shadow-lg border border-emerald-100 bg-white">
+      <div class="bg-gradient-to-br from-emerald-700 to-emerald-900 text-white px-4 py-3 flex items-center gap-2">
+        ${icon('send', 'w-5 h-5 text-gold-200')}
+        <div class="flex-1 min-w-0">
+          <div class="text-[10px] font-bold uppercase tracking-wider text-gold-200">Send-Ready</div>
+          <div class="font-extrabold text-sm leading-tight">Ito ang ise-send mo sa client</div>
+        </div>
+      </div>
+      <div class="px-4 py-3 text-[13px] leading-relaxed text-slate-800 whitespace-pre-line max-h-80 overflow-y-auto">${esc(computationText(c))}</div>
+      <div class="grid grid-cols-2 gap-2 p-3 bg-slate-50 border-t border-slate-100">
+        <button type="button" data-action="copyCalc" class="flex items-center justify-center gap-2 bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow active:scale-[.99]">${icon('copy')} Copy</button>
+        <button type="button" data-action="shareCalc" class="flex items-center justify-center gap-2 bg-slate-800 text-white font-bold rounded-2xl py-3.5 shadow active:scale-[.99]">${icon('share')} Share</button>
+      </div>
+    </div>
   </div>`;
 }
 
@@ -1699,6 +2400,7 @@ function tripList(list, showDate) {
         <div class="flex-1 min-w-0">
           <div class="font-semibold text-sm text-slate-900 truncate">${esc(l.clientName)}</div>
           <div class="text-xs text-slate-500 truncate">${esc(projectNameOf(l))}${isLeader() ? ' · ' + esc(l.agentName) : ''}</div>
+          ${l.trippingStatus ? `<span class="inline-block mt-1 text-[10px] font-bold px-2 py-0.5 rounded-full ${TRIP_STYLE[l.trippingStatus] || ''}">${esc(l.trippingStatus)}</span>` : ''}
         </div>
         <span class="text-[10px] font-bold px-2 py-1 rounded-full shrink-0 ${STATUS_STYLE[l.status] || ''}">${esc(l.status)}</span>
       </button>`).join('')}
@@ -1841,7 +2543,8 @@ function leadCards() {
           <div class="text-sm text-slate-700 mt-1.5 flex items-center gap-1 truncate">${icon('building', 'w-4 h-4 text-emerald-600 shrink-0')}<span class="truncate">${esc(projectNameOf(l))}</span></div>
           <div class="flex flex-wrap items-center gap-1.5 mt-2">
             <span class="text-[10px] font-bold border rounded-full px-2 py-0.5 ${FIN_STYLE[l.financing] || ''}">${esc(l.financing)}</span>
-            ${l.trippingDate ? `<span class="text-[10px] font-semibold bg-amber-50 text-amber-800 rounded-full px-2 py-0.5 inline-flex items-center gap-1">${icon('calendar', 'w-3 h-3')}${esc(fmtDate(l.trippingDate))}${l.trippingTime ? ' ' + esc(fmtTime12(l.trippingTime)) : ''}</span>` : ''}
+            ${l.trippingDate ? `<span class="text-[10px] font-semibold bg-amber-50 text-amber-800 rounded-full px-2 py-0.5 inline-flex items-center gap-1">${icon('calendar', 'w-3 h-3')}${esc(fmtDate(l.trippingDate))}${l.trippingTime ? ' ' + esc(fmtTime12(l.trippingTime)) : ''}${l.trippingStatus ? ' · ' + esc(l.trippingStatus) : ''}</span>` : ''}
+            ${l.nextFollowUp ? `<span class="text-[10px] font-semibold rounded-full px-2 py-0.5 inline-flex items-center gap-1 ${l.nextFollowUp <= isoDay(0) ? 'bg-rose-50 text-rose-700' : 'bg-sky-50 text-sky-700'}">${icon('clock', 'w-3 h-3')}Follow-up ${esc(shortDate(l.nextFollowUp))}</span>` : ''}
             <span class="text-[10px] font-semibold bg-slate-100 text-slate-600 rounded-full px-2 py-0.5">Agent: ${esc(l.agentName)}</span>
             ${chatCount ? `<span class="text-[10px] font-semibold bg-sky-50 text-sky-700 rounded-full px-2 py-0.5 inline-flex items-center gap-1">${icon('chat', 'w-3 h-3')}${chatCount}</span>` : ''}
           </div>
@@ -1849,6 +2552,309 @@ function leadCards() {
       </div>
     </button>`;
   }).join('');
+}
+
+/* ============================== VIEWS: BUYERS ============================ */
+/* A buyer = a lead marked Reserved or Closed. Name, contact, project and     */
+/* financing stay on the lead; deal and commission are on the buyer record.  */
+
+function isBuyerLead(l) { return !!l && BUYER_LEAD_STATUSES.includes(l.status); }
+function buyerOf(leadId) {
+  return (state.data.buyers || []).find((b) => b.leadId === leadId) || {
+    leadId, unitBlockLot: '', reservationDate: '', tcp: 0, amountPaid: 0, dealStatus: 'Reserved', commissionRate: 0,
+    grossCommission: 0, deductions: 0, netCommission: 0, payoutStage: 'Pending Docs', expectedPayoutDate: '', amountReleased: 0, notes: ''
+  };
+}
+function reqsOf(leadId) { return (state.data.requirements || []).filter((r) => r.leadId === leadId); }
+function openReqs(leadId) { return reqsOf(leadId).filter((r) => r.status !== 'Submitted'); }
+function isCancelled(b) { return b.dealStatus === 'Cancelled / Forfeited'; }
+function toRelease(b) { return Math.max(num(b.netCommission) - num(b.amountReleased), 0); }
+
+/** Buyers after the agent filter and search (not the status chips). */
+function buyerBase() {
+  const v = state.buyersView;
+  const q = v.search.toLowerCase();
+  return state.data.leads.filter(isBuyerLead).filter((l) => {
+    if (isLeader() && v.agent !== 'All' && l.agentId !== v.agent) return false;
+    if (!q) return true;
+    const b = buyerOf(l.id);
+    return [l.clientName, l.contact, projectNameOf(l), l.agentName, b.unitBlockLot, l.financing].join(' ').toLowerCase().includes(q);
+  });
+}
+function dealMatch(b, deal) {
+  if (deal === 'All') return true;
+  if (deal === 'Active') return !isCancelled(b);
+  return b.dealStatus === deal;
+}
+function filteredBuyers() {
+  const v = state.buyersView;
+  return buyerBase().filter((l) => {
+    const b = buyerOf(l.id);
+    return dealMatch(b, v.deal) && (v.pay === 'All' || b.payoutStage === v.pay);
+  }).sort((a, c) => String(buyerOf(c.id).reservationDate).localeCompare(String(buyerOf(a.id).reservationDate)));
+}
+
+function commissionTotals(leads) {
+  const live = leads.map((l) => buyerOf(l.id)).filter((b) => !isCancelled(b));
+  return {
+    projected: live.reduce((s, b) => s + num(b.netCommission), 0),
+    pending: live.reduce((s, b) => s + toRelease(b), 0),
+    released: leads.map((l) => buyerOf(l.id)).reduce((s, b) => s + num(b.amountReleased), 0)
+  };
+}
+
+function buyersView() {
+  const v = state.buyersView;
+  const base = buyerBase();
+  const t = commissionTotals(base);
+  const dealChips = ['Active'].concat(DEAL_STATUSES, ['All']);
+  const dealCount = (d) => base.filter((l) => dealMatch(buyerOf(l.id), d)).length;
+  const payChips = ['All'].concat(PAYOUT_STAGES);
+  const payCount = (p) => base.filter((l) => dealMatch(buyerOf(l.id), v.deal) && (p === 'All' || buyerOf(l.id).payoutStage === p)).length;
+  const tile = (label, value, cls) => `
+    <div class="rounded-2xl p-3 ${cls}">
+      <div class="text-[10px] font-bold uppercase tracking-wide opacity-80">${label}</div>
+      <div class="text-base sm:text-lg font-extrabold leading-tight mt-0.5 break-words">${pesoWhole(value)}</div>
+    </div>`;
+  return `
+  <section class="p-4 space-y-3 fade-in">
+    <div>
+      <h2 class="text-xl font-extrabold text-slate-900 tracking-tight">Reserved / Paid Buyers</h2>
+      <p class="text-xs text-slate-500">${isLeader() ? 'Lahat ng buyers ng team' : 'Ang iyong mga buyers'} · kusang lumalabas dito ang lead na Reserved o Closed</p>
+    </div>
+    <div class="grid grid-cols-3 gap-2">
+      ${tile('Projected Net', t.projected, 'bg-emerald-900 text-white')}
+      ${tile('Pending Release', t.pending, 'bg-gold-100 text-gold-800')}
+      ${tile('Released', t.released, 'bg-emerald-50 text-emerald-800')}
+    </div>
+    <div class="flex gap-2">
+      <div class="relative flex-1">
+        <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">${icon('search')}</span>
+        <input data-input="buyerSearch" value="${esc(v.search)}" class="field pl-10" placeholder="Search buyer, project, block/lot" type="search">
+      </div>
+      ${isLeader() ? `
+      <select data-change="buyerAgent" class="field !w-36 shrink-0 text-sm">
+        <option value="All">All agents</option>
+        ${state.data.agents.map((a) => `<option value="${esc(a.id)}" ${v.agent === a.id ? 'selected' : ''}>${esc(firstName(a.name))}</option>`).join('')}
+      </select>` : ''}
+    </div>
+    <div class="flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4">
+      ${dealChips.map((d) => `
+        <button type="button" data-action="buyerDeal" data-deal="${esc(d)}" class="shrink-0 inline-flex items-center gap-1.5 text-xs font-semibold rounded-full px-3.5 py-2 border ${v.deal === d ? 'bg-emerald-700 text-white border-emerald-700' : 'bg-white text-slate-600 border-slate-200'}">
+          ${esc(d === 'Active' ? 'Active' : d === 'All' ? 'All (with cancelled)' : DEAL_SHORT[d])}
+          <span class="${v.deal === d ? 'bg-white/20' : 'bg-slate-100'} rounded-full px-1.5 text-[10px]">${dealCount(d)}</span>
+        </button>`).join('')}
+    </div>
+    <div class="flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 pb-1">
+      <span class="shrink-0 self-center text-[10px] font-bold uppercase text-slate-400">Commission</span>
+      ${payChips.map((p) => `
+        <button type="button" data-action="buyerPay" data-pay="${esc(p)}" class="shrink-0 inline-flex items-center gap-1.5 text-[11px] font-semibold rounded-full px-3 py-1.5 border ${v.pay === p ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-600 border-slate-200'}">
+          ${esc(p === 'All' ? 'All' : PAYOUT_SHORT[p])}
+          <span class="${v.pay === p ? 'bg-white/20' : 'bg-slate-100'} rounded-full px-1.5 text-[10px]">${payCount(p)}</span>
+        </button>`).join('')}
+    </div>
+    <div id="buyerList" class="space-y-2.5">${buyerCards()}</div>
+  </section>`;
+}
+
+function buyerCards() {
+  const list = filteredBuyers();
+  if (!list.length) {
+    return `<div class="bg-white rounded-2xl p-6 text-center text-sm text-slate-500 border border-slate-100">Walang buyer dito. Para lumabas dito ang client, gawing <b>Reserved</b> o <b>Closed</b> ang status niya sa Leads o sa Deal Room.</div>`;
+  }
+  return list.map((l) => {
+    const b = buyerOf(l.id);
+    const open = openReqs(l.id);
+    const lacking = open.filter((r) => r.status === 'Lacking / Re-upload').length;
+    const reqLabel = open.length ? open.length + ' Pending' : 'Complete';
+    const reqCls = !open.length ? 'bg-emerald-50 text-emerald-800' : lacking ? 'bg-rose-50 text-rose-700' : 'bg-amber-50 text-amber-800';
+    return `
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-100 ${isCancelled(b) ? 'opacity-70' : ''}">
+      <button type="button" data-action="buyerForm" data-id="${esc(l.id)}" class="w-full text-left p-4 pb-3 active:bg-slate-50 rounded-t-2xl">
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <div class="font-bold text-slate-900 leading-snug">${esc(l.clientName)}</div>
+            <div class="text-xs text-slate-500 truncate">${esc(l.contact || 'No contact yet')}</div>
+          </div>
+          <span class="shrink-0 text-[10px] font-bold px-2 py-1 rounded-full ${DEAL_STYLE[b.dealStatus] || ''}">${esc(DEAL_SHORT[b.dealStatus] || b.dealStatus)}</span>
+        </div>
+        <div class="text-sm text-slate-700 mt-1.5 flex items-center gap-1 truncate">${icon('building', 'w-4 h-4 text-emerald-600 shrink-0')}<span class="truncate">${esc(projectNameOf(l))}${b.unitBlockLot ? ' · ' + esc(b.unitBlockLot) : ''}</span></div>
+        <div class="grid grid-cols-2 gap-2 mt-2 text-xs">
+          <div><span class="text-slate-400">TCP</span> <span class="font-semibold text-slate-800">${num(b.tcp) ? pesoWhole(b.tcp) : 'Not set'}</span></div>
+          <div><span class="text-slate-400">Paid</span> <span class="font-semibold text-slate-800">${pesoWhole(b.amountPaid)}</span></div>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5 mt-2">
+          <span class="text-[10px] font-bold border rounded-full px-2 py-0.5 ${FIN_STYLE[l.financing] || ''}">${esc(l.financing)}</span>
+          ${b.reservationDate ? `<span class="text-[10px] font-semibold bg-slate-100 text-slate-600 rounded-full px-2 py-0.5">Reserved ${esc(shortDate(b.reservationDate))}</span>` : ''}
+          ${isLeader() ? `<span class="text-[10px] font-semibold bg-slate-100 text-slate-600 rounded-full px-2 py-0.5">Agent: ${esc(l.agentName)}</span>` : ''}
+        </div>
+      </button>
+      <div class="grid grid-cols-2 gap-2 px-3 pb-3">
+        <button type="button" data-action="openReqs" data-id="${esc(l.id)}" class="flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold ${reqCls} active:scale-[.98]">${icon('clipboard', 'w-4 h-4')} Requirements · ${esc(reqLabel)}</button>
+        <button type="button" data-action="commissionForm" data-id="${esc(l.id)}" class="flex flex-col items-center justify-center rounded-xl py-1.5 text-xs font-bold ${PAYOUT_STYLE[b.payoutStage] || 'bg-slate-50'} active:scale-[.98]">
+          <span class="inline-flex items-center gap-1">${icon('banknotes', 'w-4 h-4')} ${esc(PAYOUT_SHORT[b.payoutStage] || b.payoutStage)}</span>
+          <span class="text-[10px] font-semibold opacity-80">Net ${pesoWhole(b.netCommission)}</span>
+        </button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function buyerInfoBox(l) {
+  return `
+    <div class="rounded-2xl bg-slate-50 p-3 text-sm grid grid-cols-2 gap-x-3 gap-y-1.5">
+      <div class="col-span-2 font-bold text-slate-900">${esc(l.clientName)}</div>
+      <div class="col-span-2 text-xs text-slate-600">${esc(l.contact || 'No contact yet')}</div>
+      <div class="col-span-2 text-xs text-slate-600">${esc(projectNameOf(l))} · <span class="font-semibold">${esc(l.financing)}</span></div>
+      <button type="button" data-action="leadForm" data-id="${esc(l.id)}" class="col-span-2 text-left text-xs font-bold text-emerald-700 pt-1">Palitan ang pangalan, contact, project o financing</button>
+    </div>`;
+}
+
+function buyerFormView(l) {
+  const b = buyerOf(l.id);
+  const money = (name, label, value) => `<div><label class="label">${label}</label><input name="${name}" type="number" inputmode="decimal" min="0" step="any" class="field" value="${esc(num(value) ? value : '')}" placeholder="0"></div>`;
+  return `
+    ${modalHeader('Buyer Details', l.clientName)}
+    <form data-submit="buyer" class="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+      <input type="hidden" name="leadId" value="${esc(l.id)}">
+      ${buyerInfoBox(l)}
+      <div><label class="label">Unit / Block and Lot</label><input name="unitBlockLot" class="field" maxlength="120" value="${esc(b.unitBlockLot)}" placeholder="e.g. Block 5 Lot 12 (Elena Model)"></div>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="label">Reservation Date</label><input name="reservationDate" type="date" class="field" value="${esc(b.reservationDate)}"></div>
+        <div><label class="label">Deal Status</label><select name="dealStatus" class="field">${DEAL_STATUSES.map((s) => `<option value="${esc(s)}" ${b.dealStatus === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></div>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        ${money('tcp', 'Total Contract Price (PHP)', b.tcp)}
+        ${money('amountPaid', 'Reservation / DP Paid (PHP)', b.amountPaid)}
+      </div>
+      <div><label class="label">Notes</label><textarea name="notes" rows="3" class="field" maxlength="1500" placeholder="Payment schedule, loan status, etc.">${esc(b.notes)}</textarea></div>
+      <button type="submit" class="w-full bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow active:scale-[.99]">Save Buyer</button>
+      <div class="grid grid-cols-2 gap-2">
+        <button type="button" data-action="openReqs" data-id="${esc(l.id)}" class="text-sm font-bold text-amber-800 bg-amber-50 rounded-2xl py-3">Requirements</button>
+        <button type="button" data-action="commissionForm" data-id="${esc(l.id)}" class="text-sm font-bold text-emerald-800 bg-emerald-50 rounded-2xl py-3">Commission</button>
+      </div>
+      <button type="button" data-action="openDeal" data-id="${esc(l.id)}" class="w-full text-sm font-semibold text-slate-500 py-2">Buksan ang Deal Room</button>
+    </form>`;
+}
+
+function commissionFormView(l) {
+  const b = buyerOf(l.id);
+  const val = (v) => esc(num(v) ? v : '');
+  return `
+    ${modalHeader('Commission', l.clientName + (b.unitBlockLot ? ' · ' + b.unitBlockLot : ''))}
+    <form data-submit="commission" class="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+      <input type="hidden" name="leadId" value="${esc(l.id)}">
+      <div class="rounded-2xl bg-slate-50 p-3 text-sm flex items-center justify-between">
+        <span class="text-slate-500">TCP</span>
+        <span class="font-bold text-slate-900">${num(b.tcp) ? pesoWhole(b.tcp) : 'Not set'}</span>
+      </div>
+      ${num(b.tcp) ? '' : `<p class="text-[11px] text-amber-700 -mt-1">Wala pang TCP. Ilagay muna sa <button type="button" data-action="buyerForm" data-id="${esc(l.id)}" class="font-bold underline">Buyer Details</button>, o i-type ang Gross Commission.</p>`}
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="label">Commission Rate (%)</label><input name="commissionRate" data-input="commCalc" type="number" inputmode="decimal" min="0" max="100" step="any" class="field" value="${val(b.commissionRate)}" placeholder="e.g. 5" data-tcp="${esc(b.tcp)}"></div>
+        <div><label class="label">Gross Commission</label><input name="grossCommission" data-input="commCalc" type="number" inputmode="decimal" min="0" step="any" class="field disabled:bg-slate-50" value="${val(b.grossCommission)}" placeholder="0" ${num(b.commissionRate) ? 'disabled' : ''}></div>
+      </div>
+      <div><label class="label">Deductions / Split (tax, broker share, etc.)</label><input name="deductions" data-input="commCalc" type="number" inputmode="decimal" min="0" step="any" class="field" value="${val(b.deductions)}" placeholder="0"></div>
+      <div class="rounded-2xl bg-emerald-900 text-white p-3 flex items-center justify-between">
+        <span class="text-xs font-bold uppercase tracking-wide text-emerald-200">Projected Net</span>
+        <span id="commNet" class="text-xl font-extrabold">${pesoWhole(b.netCommission)}</span>
+      </div>
+      <p class="text-[11px] text-slate-500 -mt-1">May rate: Gross = TCP x rate. Walang rate: i-type ang Gross Commission.</p>
+      <div>
+        <label class="label">Payout Stage</label>
+        <div class="grid grid-cols-2 gap-2">
+          ${PAYOUT_STAGES.map((s) => `
+            <label class="flex items-center gap-2 border border-slate-200 rounded-xl p-2.5 has-[:checked]:border-emerald-600 has-[:checked]:bg-emerald-50">
+              <input type="radio" name="payoutStage" value="${esc(s)}" ${b.payoutStage === s ? 'checked' : ''} class="accent-emerald-700">
+              <span class="text-xs font-semibold leading-tight">${esc(s)}</span>
+            </label>`).join('')}
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="label">Expected Payout</label><input name="expectedPayoutDate" type="date" class="field" value="${esc(b.expectedPayoutDate)}"></div>
+        <div><label class="label">Amount Released</label><input name="amountReleased" type="number" inputmode="decimal" min="0" step="any" class="field" value="${val(b.amountReleased)}" placeholder="0"></div>
+      </div>
+      <p class="text-[11px] text-slate-500 -mt-1">Kapag "Released" at 0 ang Amount Released, ilalagay ng app ang buong Projected Net.</p>
+      <button type="submit" class="w-full bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow active:scale-[.99]">Save Commission</button>
+    </form>`;
+}
+
+function requirementsView(leadId) {
+  const l = leadById(leadId);
+  if (!l) return modalHeader('Requirements') + '<div class="p-6 text-sm text-slate-500">Buyer not found.</div>';
+  const reqs = reqsOf(leadId);
+  const open = reqs.filter((r) => r.status !== 'Submitted');
+  return `
+    ${modalHeader('Requirements', l.clientName + ' · ' + (open.length ? open.length + ' pending' : 'complete na'))}
+    <div class="flex-1 overflow-y-auto px-4 py-4 space-y-2.5" data-keep-scroll>
+      ${reqs.length ? reqs.map((r) => `
+        <div class="bg-white rounded-2xl border ${r.status === 'Lacking / Re-upload' ? 'border-rose-200' : 'border-slate-100'} p-3">
+          <div class="flex items-start gap-2">
+            <div class="flex-1 min-w-0">
+              <div class="text-sm font-semibold text-slate-900 ${r.status === 'Submitted' ? 'line-through decoration-emerald-600/40 text-slate-500' : ''}">${esc(r.name)}</div>
+              ${r.dueDate || r.notes ? `<div class="text-[11px] text-slate-500 mt-0.5">${r.dueDate ? `Due ${esc(fmtDate(r.dueDate))}` : ''}${r.dueDate && r.notes ? ' · ' : ''}${esc(r.notes)}</div>` : ''}
+            </div>
+            <button type="button" data-action="reqForm" data-id="${esc(r.id)}" class="w-8 h-8 shrink-0 rounded-full bg-slate-100 flex items-center justify-center text-slate-500" aria-label="Edit requirement">${icon('pencil', 'w-4 h-4')}</button>
+          </div>
+          <div class="grid grid-cols-3 gap-1.5 mt-2">
+            ${REQ_STATUSES.map((s) => `
+              <button type="button" data-action="reqStatus" data-id="${esc(r.id)}" data-status="${esc(s)}" class="text-[11px] font-bold rounded-lg py-2 border ${r.status === s ? REQ_STYLE[s] : 'bg-white text-slate-500 border-slate-200'} active:scale-[.97]">${esc(REQ_SHORT[s])}</button>`).join('')}
+          </div>
+        </div>`).join('') : '<div class="text-center text-sm text-slate-500 py-6">Walang requirements. I-tap ang Add Requirement.</div>'}
+      <button type="button" data-action="reqForm" data-lead="${esc(leadId)}" class="w-full flex items-center justify-center gap-2 border border-dashed border-slate-300 text-slate-600 font-semibold rounded-2xl py-3">${icon('plus', 'w-4 h-4')} Add Requirement</button>
+    </div>
+    <div class="border-t border-slate-100 p-3 bg-white">
+      <button type="button" data-action="copyReminder" data-id="${esc(leadId)}" ${open.length ? '' : 'disabled'} class="w-full flex items-center justify-center gap-2 bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow active:scale-[.99] disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none">${icon('copy', 'w-4 h-4')} ${open.length ? 'Copy Taglish Reminder (' + open.length + ')' : 'Complete na lahat'}</button>
+    </div>`;
+}
+
+function reqFormView(r, leadId) {
+  const v = r || { name: '', status: 'Pending', dueDate: '', notes: '' };
+  const l = leadById(r ? r.leadId : leadId);
+  return `
+    ${modalHeader(r ? 'Edit Requirement' : 'Add Requirement', l ? l.clientName : '')}
+    <form data-submit="requirement" class="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+      <input type="hidden" name="id" value="${esc(r ? r.id : '')}">
+      <input type="hidden" name="leadId" value="${esc(r ? r.leadId : leadId)}">
+      <div><label class="label">Requirement</label><input name="name" class="field" required maxlength="120" value="${esc(v.name)}" placeholder="e.g. Pag-IBIG MID Number"></div>
+      <div><label class="label">Status</label><select name="status" class="field">${REQ_STATUSES.map((s) => `<option value="${esc(s)}" ${v.status === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></div>
+      <div><label class="label">Due Date (optional)</label><input name="dueDate" type="date" class="field" value="${esc(v.dueDate)}"></div>
+      <div><label class="label">Notes (optional, kasama sa reminder)</label><input name="notes" class="field" maxlength="500" value="${esc(v.notes)}" placeholder="e.g. Malabo ang picture, paki-send ulit"></div>
+      <button type="submit" class="w-full bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow active:scale-[.99]">${r ? 'Save' : 'Add Requirement'}</button>
+      ${r ? `<button type="button" data-action="reqRemove" data-id="${esc(r.id)}" class="w-full text-sm font-bold text-rose-700 bg-rose-50 rounded-2xl py-3">Remove (hindi kailangan ng buyer na ito)</button>` : ''}
+      <button type="button" data-action="openReqs" data-id="${esc(r ? r.leadId : leadId)}" class="w-full text-sm font-semibold text-slate-500 py-2">Back to Requirements</button>
+    </form>`;
+}
+
+/** Polite Taglish follow-up that lists only the pending and lacking documents. */
+function reminderText(leadId) {
+  const l = leadById(leadId);
+  if (!l) return '';
+  const b = buyerOf(leadId);
+  const open = openReqs(leadId);
+  const note = (s) => { const t = String(s || '').trim().replace(/\.$/, ''); return t.charAt(0).toLowerCase() + t.slice(1); };
+  const lines = open.map((r) => {
+    let line = '- ' + r.name;
+    const extra = [];
+    if (r.status === 'Lacking / Re-upload') extra.push('paki-send po ulit' + (r.notes ? ', ' + note(r.notes) : ''));
+    else if (r.notes) extra.push(note(r.notes));
+    if (r.dueDate) extra.push('kung kaya po bago ' + shortDate(r.dueDate));
+    if (extra.length) line += ' (' + extra.join('; ') + ')';
+    return line;
+  });
+  const unit = projectNameOf(l) + (b.unitBlockLot ? ', ' + b.unitBlockLot : '');
+  return [
+    'Hi ' + firstName(l.clientName) + ', magandang araw po!',
+    '',
+    'Si ' + firstName(state.user.name) + ' po ito. Salamat po ulit sa tiwala sa ' + unit + '.',
+    '',
+    'Para tuloy-tuloy po ang processing, ito na lang po ang kulang sa documents ninyo:',
+    lines.join('\n'),
+    '',
+    'Pwede n\'yo pong i-send dito ang malinaw na picture o scan. Kung may tanong po kayo o kailangan ng tulong sa pagkuha ng mga ito, message lang po kayo anytime.',
+    '',
+    'Salamat po!',
+    state.user.name
+  ].join('\n');
 }
 
 /* ============================== MODALS =================================== */
@@ -1921,6 +2927,10 @@ function scheduleFormView(day) {
         <div><label class="label">Date</label><input name="trippingDate" type="date" class="field" required value="${esc(day || isoDay(1))}"></div>
         <div><label class="label">Time</label><input name="trippingTime" type="time" class="field" value="09:00"></div>
       </div>
+      <div>
+        <label class="label">Tripping Status</label>
+        <select name="trippingStatus" class="field"><option value="">Hindi pa confirmed</option>${TRIP_STATUSES.slice(0, 2).map((t) => `<option>${t}</option>`).join('')}</select>
+      </div>
       <button type="submit" class="w-full bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow active:scale-[.99]">Save Schedule</button>
       <button type="button" data-action="leadForm" class="w-full text-sm font-semibold text-emerald-700 py-2">Bagong client? Add Lead muna</button>
     </form>`;
@@ -1947,7 +2957,7 @@ function announcementFormView() {
 }
 
 function leadFormView(l) {
-  const v = l || { clientName: '', contact: '', propertyId: '', financing: 'Pag-IBIG', status: 'New Inquiry', trippingDate: '', trippingTime: '', agentId: state.user.id, notes: '' };
+  const v = l || { clientName: '', contact: '', propertyId: '', financing: 'Pag-IBIG', status: 'New Inquiry', trippingDate: '', trippingTime: '', trippingStatus: '', nextFollowUp: '', followUpNote: '', agentId: state.user.id, notes: '' };
   return `
     ${modalHeader(l ? 'Edit Lead' : 'Add Lead', l ? l.clientName : 'Bagong client sa pipeline')}
     <form data-submit="lead" class="flex-1 overflow-y-auto px-5 py-4 space-y-3">
@@ -1968,6 +2978,14 @@ function leadFormView(l) {
       <div class="grid grid-cols-2 gap-3">
         <div><label class="label">Tripping Date</label><input name="trippingDate" type="date" class="field" value="${esc(v.trippingDate)}"></div>
         <div><label class="label">Tripping Time</label><input name="trippingTime" type="time" class="field" value="${esc(v.trippingTime || '')}"></div>
+      </div>
+      <div>
+        <label class="label">Tripping Status</label>
+        <select name="trippingStatus" class="field"><option value="">Hindi pa confirmed / wala pa</option>${TRIP_STATUSES.map((t) => `<option ${v.trippingStatus === t ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="label">Next Follow-Up</label><input name="nextFollowUp" type="date" class="field" value="${esc(v.nextFollowUp || '')}"></div>
+        <div><label class="label">Follow-Up Note</label><input name="followUpNote" class="field" maxlength="300" value="${esc(v.followUpNote || '')}" placeholder="e.g. Itanong ang budget"></div>
       </div>
       ${isLeader() ? `
       <div>
@@ -2016,6 +3034,38 @@ function dealRoomView(l) {
           </div>
         </div>
 
+        <button type="button" data-action="openScripts" data-id="${esc(l.id)}" class="w-full flex items-center gap-3 bg-emerald-700 text-white rounded-2xl px-4 py-3 shadow active:scale-[.99]">
+          ${icon('chat', 'w-6 h-6 text-gold-200')}
+          <span class="flex-1 text-left"><span class="block font-extrabold text-sm">Message Scripts</span><span class="block text-[11px] text-emerald-100">Taglish message para sa ${esc(l.status)}. Copy o Share.</span></span>
+          ${icon('chevronRight', 'w-5 h-5')}
+        </button>
+
+        ${l.trippingDate ? `
+        <div class="bg-white rounded-2xl p-4 border border-slate-100">
+          <div class="flex items-center justify-between mb-2">
+            <div class="text-[10px] font-bold uppercase text-slate-400">Tripping · ${esc(shortDate(l.trippingDate))}${l.trippingTime ? ', ' + esc(fmtTime12(l.trippingTime)) : ''}</div>
+            ${l.trippingStatus ? '' : '<span class="text-[10px] font-bold text-slate-400">Hindi pa confirmed</span>'}
+          </div>
+          <div class="grid grid-cols-2 gap-1.5">
+            ${TRIP_STATUSES.map((t) => `<button type="button" data-action="tripStatus" data-id="${esc(l.id)}" data-value="${t}" class="rounded-xl py-2.5 text-xs font-bold border ${l.trippingStatus === t ? (TRIP_STYLE[t] + ' border-current') : 'bg-white text-slate-500 border-slate-200'}">${t}</button>`).join('')}
+          </div>
+          <button type="button" data-action="openScripts" data-id="${esc(l.id)}" data-script="tripReminder" class="w-full mt-2 flex items-center justify-center gap-1.5 rounded-xl bg-amber-50 text-amber-800 py-2.5 text-xs font-bold">${icon('copy', 'w-4 h-4')} Paalala bago ang tripping (location at reservation)</button>
+        </div>` : ''}
+
+        <div class="bg-white rounded-2xl p-4 border border-slate-100">
+          <div class="flex items-center justify-between mb-2">
+            <div class="text-[10px] font-bold uppercase text-slate-400">Next Follow-Up</div>
+            ${l.nextFollowUp ? `<span class="text-[10px] font-bold rounded-full px-2 py-0.5 ${l.nextFollowUp <= isoDay(0) ? 'bg-rose-100 text-rose-700' : 'bg-sky-100 text-sky-700'}">${l.nextFollowUp < isoDay(0) ? 'Late' : l.nextFollowUp === isoDay(0) ? 'Ngayon' : esc(shortDate(l.nextFollowUp))}</span>` : ''}
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <input type="date" data-change="dealFollowDate" data-id="${esc(l.id)}" value="${esc(l.nextFollowUp || '')}" class="w-full text-sm font-semibold border border-slate-200 rounded-lg px-2 py-1.5">
+            <input data-change="dealFollowNote" data-id="${esc(l.id)}" value="${esc(l.followUpNote || '')}" maxlength="300" placeholder="Note (optional)" class="w-full text-sm border border-slate-200 rounded-lg px-2 py-1.5">
+          </div>
+          <div class="grid grid-cols-4 gap-1.5 mt-2">
+            ${[['1', 'Bukas'], ['3', '+3 araw'], ['7', '+1 linggo'], ['', 'Done']].map(([d, label]) => `<button type="button" data-action="followQuick" data-id="${esc(l.id)}" data-days="${d}" class="rounded-lg py-2 text-[11px] font-bold ${d ? 'bg-sky-50 text-sky-800' : 'bg-slate-100 text-slate-600'}">${label}</button>`).join('')}
+          </div>
+        </div>
+
         <div class="bg-white rounded-2xl p-4 border border-slate-100">
           <div class="text-[10px] font-bold uppercase text-slate-400 mb-2">Deal Status</div>
           <div class="grid grid-cols-1 gap-1.5">
@@ -2032,6 +3082,23 @@ function dealRoomView(l) {
             }).join('')}
           </div>
         </div>
+
+        ${isBuyerLead(l) ? (() => {
+          const b = buyerOf(l.id);
+          const open = openReqs(l.id).length;
+          return `
+        <div class="bg-white rounded-2xl p-4 border border-gold-200">
+          <div class="flex items-center justify-between mb-2">
+            <div class="text-[10px] font-bold uppercase text-gold-700">Reserved / Paid Buyer</div>
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${DEAL_STYLE[b.dealStatus] || ''}">${esc(DEAL_SHORT[b.dealStatus] || b.dealStatus)}</span>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <button type="button" data-action="buyerForm" data-id="${esc(l.id)}" class="rounded-xl bg-slate-50 py-2.5 text-xs font-bold text-slate-700">Buyer Details</button>
+            <button type="button" data-action="openReqs" data-id="${esc(l.id)}" class="rounded-xl py-2.5 text-xs font-bold ${open ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-800'}">${open ? open + ' Pending' : 'Docs Complete'}</button>
+            <button type="button" data-action="commissionForm" data-id="${esc(l.id)}" class="rounded-xl py-2.5 text-xs font-bold ${PAYOUT_STYLE[b.payoutStage] || 'bg-slate-50'}">${esc(PAYOUT_SHORT[b.payoutStage] || 'Commission')}</button>
+          </div>
+        </div>`;
+        })() : ''}
 
         <div>
           <div class="flex items-center gap-2 px-1 mb-2">
@@ -2092,12 +3159,13 @@ function menuView() {
       </div>
       ${item('openAccount', 'pencil', 'My Account', 'Change PIN, phone and email')}
       ${isLeader() ? item('openTeam', 'users', 'Team Members', 'Add agents, reset PIN, turn off access') : ''}
+      ${isLeader() ? item('openTeamSettings', 'building', 'Team Settings', 'Team name, team link, subscription') : ''}
       ${demoVisible() ? item('switchDemo', 'swap', 'Switch Demo View', isLeader() ? 'Go to Agent View' : 'Go to Team Leader View', `data-role="${isLeader() ? 'agent' : 'leader'}"`) : ''}
       ${item('refreshData', 'refresh', 'Refresh Data', mode === 'sheets' ? 'Get the latest from Google Sheets' : 'Reload local data')}
       ${item('openSettings', 'link', 'Connect Google Sheet', mode === 'sheets' ? 'Connected' : 'Currently in Local Demo Mode')}
       ${isStandalone() ? '' : item('installApp', 'download', 'Install Ahente', 'Add to your home screen')}
       ${item('logout', 'logout', 'Log Out')}
-      <p class="text-center text-[11px] text-slate-400 mt-4">Ahente v1.1 · Real Estate Team Workspace</p>
+      <p class="text-center text-[11px] text-slate-400 mt-4">Ahente v1.4 · ${esc(state.teamName || 'Real Estate Team Workspace')}</p>
     </div>`;
 }
 
@@ -2179,6 +3247,42 @@ function teamView() {
     </div>`;
 }
 
+function teamSettingsView() {
+  const l = state.license || {};
+  const link = teamLink();
+  const statusText = {
+    ok: l.status === 'trial' ? 'Free trial' : 'Active',
+    ending: 'Malapit nang matapos',
+    grace: 'Tapos na (grace period)',
+    paused: 'Paused'
+  }[l.state] || '';
+  return `
+    ${modalHeader('Team Settings', state.teamName || '')}
+    <form data-submit="teamSettings" class="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+      <div><label class="label">Team Name (lalabas sa app ng lahat)</label><input name="teamName" class="field" required maxlength="60" value="${esc(state.teamName || '')}" placeholder="e.g. Team Alpha Realty"></div>
+      <button type="submit" class="w-full bg-emerald-700 text-white font-bold rounded-2xl py-3 shadow active:scale-[.99]">Save Team Name</button>
+
+      <div class="pt-4 border-t border-slate-100 space-y-2">
+        <div class="font-bold text-slate-900 text-sm">Team Link</div>
+        ${link ? `
+        <p class="text-[12px] text-slate-600 leading-relaxed">Ito ang link na ibibigay sa agents. Pag binuksan nila ito, sa team ninyo na agad sila nakakonekta.</p>
+        <div class="text-[11px] bg-slate-50 rounded-xl p-3 break-all text-slate-700 select-all">${esc(link)}</div>
+        <button type="button" data-action="copyTeamLink" class="w-full flex items-center justify-center gap-2 bg-white border border-slate-200 text-slate-700 font-bold rounded-2xl py-3">${icon('copy', 'w-4 h-4')} Copy Team Link</button>` : `
+        <p class="text-[12px] text-slate-500">Walang team link sa Local Demo Mode.</p>`}
+      </div>
+
+      ${l.state && l.state !== 'off' ? `
+      <div class="pt-4 border-t border-slate-100 space-y-1.5 text-sm">
+        <div class="font-bold text-slate-900">Subscription</div>
+        <div class="flex justify-between"><span class="text-slate-500">Status</span><span class="font-semibold ${l.state === 'ok' ? 'text-emerald-700' : 'text-rose-700'}">${esc(statusText)}</span></div>
+        ${l.until ? `<div class="flex justify-between"><span class="text-slate-500">Hanggang</span><span class="font-semibold">${esc(fmtDate(l.until))}</span></div>` : ''}
+        ${l.pauseOn ? `<div class="flex justify-between"><span class="text-slate-500">Mapo-pause sa</span><span class="font-semibold text-rose-700">${esc(fmtDate(l.pauseOn))}</span></div>` : ''}
+        <p class="text-[12px] text-slate-600 pt-1">Para mag-renew o magtanong: <b>${esc(l.contact || '')}</b></p>
+        ${l.appId ? `<p class="text-[11px] text-slate-400 break-all">App ID: ${esc(l.appId)}</p>` : ''}
+      </div>` : ''}
+    </form>`;
+}
+
 function suggestAgentCode() {
   const nums = (state.data.team || []).map((u) => {
     const m = String(u.agentCode).match(/^AG-(\d+)$/i);
@@ -2215,18 +3319,18 @@ function userFormView(u) {
 }
 
 function inviteText(u, pin) {
-  const link = location.href.split('#')[0].split('?')[0];
+  const link = teamLink() || location.href.split('#')[0].split('?')[0];
   return plainText([
-    'Hi ' + firstName(u.name) + '! Ito na ang Ahente, ang app ng team natin para sa leads, computation at sales scripts.',
+    'Hi ' + firstName(u.name) + '! Ito na ang Ahente, ang app ng ' + (state.teamName || 'team natin') + ' para sa leads, computation at calendar ng trippings.',
     '',
-    'Link: ' + link,
+    'Link: {LINK}',
     'Agent Code: ' + u.agentCode,
     'Temporary PIN: ' + pin,
     '',
     'Pag nag-login ka, gagawa ka agad ng sarili mong PIN. Huwag mo itong ibigay kahit kanino.',
     '',
     'I-install sa phone: iPhone, buksan sa Safari, Share, Add to Home Screen. Android, buksan sa Chrome, tatlong tuldok, Install app.'
-  ].join('\n'));
+  ].join('\n')).replace('{LINK}', () => link);   // the link keeps its _ (plainText removes _)
 }
 
 function tempPinView(u, pin) {
@@ -2349,11 +3453,18 @@ async function logout(silent) {
   const token = state.token;
   if (token) { try { await Api.raw('logout', {}, token); } catch (e) { /* offline is fine */ } }
   clearSession();
+  clearDataCache();
   closeModal(true);
   state.user = null;
   state.token = null;
+  state.offline = false;
+  state.syncedAt = '';
   state.data = { properties: [], leads: [], chats: [], announcements: [], agents: [], leaderboard: [], team: [] };
+  state.paused = false;
+  state.license = { state: 'off' };
+  state.teamName = cachedTeamName();
   render();
+  if (apiMode() === 'sheets') loadTeamName();
   if (!silent) toast('Logged out.');
 }
 
@@ -2367,7 +3478,23 @@ async function refreshData(showToast) {
     if (showToast) toast('Data is up to date.');
   } catch (err) {
     hideLoading();
+    if (err.offline) { setOffline(true); renderMain(); }
     toast(err.message, 'error');
+  }
+}
+
+/** Gets fresh data without a loading screen. Weak signal keeps the saved data on screen. */
+async function syncNow(manual) {
+  if (!state.user || apiMode() !== 'sheets') return;
+  try {
+    const res = await Api.call('bootstrap');
+    applyData(res.data);
+    renderMain();
+    if (manual) toast('Data is up to date.');
+  } catch (err) {
+    if (!state.user) return;
+    if (err.offline) { setOffline(true); renderMain(); }
+    if (manual || !err.offline) toast(err.message, 'error');
   }
 }
 
@@ -2381,6 +3508,17 @@ function openDeal(id) {
     state.chatTimer = setInterval(() => pollChats(id), CONFIG.CHAT_POLL_MS);
     pollChats(id);
   }
+}
+
+/** Redraws the open modal in place and keeps its scroll position (used by the requirements checklist). */
+function refreshModal(html) {
+  const box = $('#modalRoot').querySelector('[data-backdrop] > div');
+  if (!box) { openModal(html); return; }
+  const scroller = box.querySelector('[data-keep-scroll]');
+  const top = scroller ? scroller.scrollTop : 0;
+  box.innerHTML = html;
+  const s2 = box.querySelector('[data-keep-scroll]');
+  if (s2) s2.scrollTop = top;
 }
 
 function rerenderDeal() {
@@ -2452,6 +3590,11 @@ const Actions = {
   openMenu: () => openModal(menuView()),
   openAccount: () => openModal(accountView()),
   openTeam: () => { if (isLeader()) openModal(teamView()); },
+  openTeamSettings: () => { if (isLeader()) openModal(teamSettingsView()); },
+  copyTeamLink: async () => {
+    const ok = await copyText(teamLink());
+    toast(ok ? 'Team link copied. I-send sa agents.' : 'Copy failed. Long-press to copy manually.', ok ? 'ok' : 'error');
+  },
   userForm: (el) => {
     const u = el.dataset.id ? (state.data.team || []).find((x) => x.id === el.dataset.id) : null;
     openModal(userFormView(u));
@@ -2481,12 +3624,44 @@ const Actions = {
     }
   },
   statJump: (el) => {
-    if (el.dataset.status === 'Tripping Scheduled') { state.cal.day = isoDay(0); state.cal.month = isoDay(0).slice(0, 7); goTab('calendar'); return; }
+    if (el.dataset.status === 'Scheduled Tripping') { state.cal.day = isoDay(0); state.cal.month = isoDay(0).slice(0, 7); goTab('calendar'); return; }
     state.leadsView.status = el.dataset.status || 'All';
     goTab('leads');
   },
   lbSort: (el) => { state.lbSort = el.dataset.sort; renderMain(); },
   toggleAnn: () => { state.showAllAnn = !state.showAllAnn; renderMain(); },
+  toggleDue: () => { state.showAllDue = !state.showAllDue; renderMain(); },
+  syncNow: () => syncNow(true),
+  openScripts: (el) => {
+    if (!leadById(el.dataset.id)) return;
+    closeModal(true);
+    openModal(scriptsView(el.dataset.id, el.dataset.script || ''));
+    showPickedScript();
+  },
+  pickScript: (el) => { refreshModal(scriptsView(el.dataset.id, el.dataset.script)); showPickedScript(); },
+  copyScript: async () => {
+    const box = $('#scriptText');
+    const ok = await copyText(box ? box.value : '');
+    toast(ok ? 'Message copied. I-paste sa Messenger o Viber.' : 'Copy failed. Long-press to copy manually.', ok ? 'ok' : 'error');
+  },
+  shareScript: async () => {
+    const box = $('#scriptText');
+    shareToast(await shareText(box ? box.value : ''));
+  },
+  shareCalc: async () => shareToast(await shareText(computationText(computeLoan(state.calc)))),
+  tripStatus: async (el) => {
+    const lead = leadById(el.dataset.id);
+    if (!lead) return;
+    const v = lead.trippingStatus === el.dataset.value ? '' : el.dataset.value;
+    await saveLeadPatch(lead, { trippingStatus: v }, v ? 'Tripping: ' + v + '.' : 'Tripping status cleared.');
+  },
+  followQuick: async (el) => {
+    const lead = leadById(el.dataset.id);
+    if (!lead) return;
+    const d = el.dataset.days;
+    const patch = d ? { nextFollowUp: isoDay(Number(d)) } : { nextFollowUp: '', followUpNote: '' };
+    await saveLeadPatch(lead, patch, d ? 'Follow-up: ' + shortDate(patch.nextFollowUp) + '.' : 'Follow-up done.');
+  },
   announcementForm: () => openModal(announcementFormView()),
   archiveAnn: async (el) => {
     if (!confirm('Archive this announcement? It will be hidden from the team but stays in the Google Sheet.')) return;
@@ -2506,10 +3681,11 @@ const Actions = {
   computeUnit: (el) => {
     const u = unitById(el.dataset.id);
     if (!u) return;
-    Object.assign(state.calc, { unitId: u.id, show: el.dataset.show || 'both', tcp: u.tcp, rf: u.reservationFee, dpPercent: u.dpPercent, dpMonths: u.dpMonths });
+    Object.assign(state.calc, { unitId: u.id, show: el.dataset.show || 'all', tcp: u.tcp, rf: u.reservationFee, dpPercent: u.dpPercent, dpMonths: u.dpMonths });
+    saveCalc();
     goTab('compute');
   },
-  calcShow: (el) => { state.calc.show = el.dataset.show; renderMain(); },
+  calcShow: (el) => { state.calc.show = el.dataset.show; saveCalc(); renderMain(); },
   copyCalc: async () => {
     const ok = await copyText(computationText(computeLoan(state.calc)));
     toast(ok ? 'Computation copied. I-paste na sa Messenger o Viber.' : 'Copy failed. Long-press to copy manually.', ok ? 'ok' : 'error');
@@ -2525,6 +3701,50 @@ const Actions = {
   calToday: () => { state.cal.day = isoDay(0); state.cal.month = isoDay(0).slice(0, 7); renderMain(); },
   scheduleForm: (el) => openModal(scheduleFormView(el.dataset.day || state.cal.day)),
   leadTab: (el) => { state.leadsView.status = el.dataset.status; renderMain(); },
+  buyerDeal: (el) => { state.buyersView.deal = el.dataset.deal; renderMain(); },
+  buyerPay: (el) => { state.buyersView.pay = el.dataset.pay; renderMain(); },
+  buyerForm: (el) => {
+    const l = leadById(el.dataset.id);
+    if (!l) return;
+    closeModal(true);
+    openModal(buyerFormView(l));
+  },
+  commissionForm: (el) => {
+    const l = leadById(el.dataset.id);
+    if (!l) return;
+    closeModal(true);
+    openModal(commissionFormView(l));
+  },
+  openReqs: (el) => {
+    if (!leadById(el.dataset.id)) return;
+    closeModal(true);
+    state.reqLeadId = el.dataset.id;
+    openModal(requirementsView(el.dataset.id));
+  },
+  reqStatus: async (el) => {
+    const r = (state.data.requirements || []).find((x) => x.id === el.dataset.id);
+    if (!r || r.status === el.dataset.status) return;
+    const res = await mutate('saveRequirement', Object.assign({}, r, { status: el.dataset.status }), '', 'Updating...');
+    if (!res) return;
+    refreshModal(requirementsView(r.leadId));
+    renderMain();
+  },
+  reqForm: (el) => {
+    const r = el.dataset.id ? (state.data.requirements || []).find((x) => x.id === el.dataset.id) : null;
+    openModal(reqFormView(r, el.dataset.lead));
+  },
+  reqRemove: async (el) => {
+    const r = (state.data.requirements || []).find((x) => x.id === el.dataset.id);
+    if (!r || !confirm('Tanggalin ang "' + r.name + '" sa listahan ng buyer na ito?')) return;
+    const res = await mutate('saveRequirement', Object.assign({}, r, { active: false }), 'Removed.');
+    if (!res) return;
+    openModal(requirementsView(r.leadId));
+    renderMain();
+  },
+  copyReminder: async (el) => {
+    const ok = await copyText(reminderText(el.dataset.id));
+    toast(ok ? 'Reminder copied. I-paste sa Messenger o Viber.' : 'Copy failed. Try again.', ok ? 'ok' : 'error');
+  },
   leadForm: (el) => {
     const lead = el.dataset.id ? leadById(el.dataset.id) : null;
     if (state.chatTimer) { clearInterval(state.chatTimer); state.chatTimer = null; }
@@ -2537,7 +3757,7 @@ const Actions = {
     const status = el.dataset.status;
     if (!lead || lead.status === status) return;
     await saveLeadPatch(lead, { status }, 'Status updated to ' + status + '.');
-    if (status === 'Tripping Scheduled' && !(leadById(lead.id) || {}).trippingDate) toast('Set the tripping date in the Deal Room.');
+    if (status === 'Scheduled Tripping' && !(leadById(lead.id) || {}).trippingDate) toast('Set the tripping date in the Deal Room.');
   },
   copyContact: async (el) => {
     const lead = leadById(el.dataset.id);
@@ -2572,6 +3792,23 @@ const Actions = {
 };
 
 const Inputs = {
+  buyerSearch: (el) => {
+    state.buyersView.search = el.value;
+    const list = $('#buyerList');
+    if (list) list.innerHTML = buyerCards();
+  },
+  commCalc: (el) => {
+    const form = el.closest('form');
+    const rateEl = form.querySelector('[name=commissionRate]');
+    const grossEl = form.querySelector('[name=grossCommission]');
+    const rate = Math.min(Math.max(num(rateEl.value), 0), 100);
+    const tcp = num(rateEl.dataset.tcp);
+    grossEl.disabled = rate > 0;
+    if (rate > 0) grossEl.value = Math.round(tcp * rate) / 100;
+    const net = Math.max(num(grossEl.value) - num(form.querySelector('[name=deductions]').value), 0);
+    const out = $('#commNet');
+    if (out) out.textContent = pesoWhole(net);
+  },
   projSearch: (el) => {
     state.proj.search = el.value;
     const list = $('#projList');
@@ -2584,6 +3821,13 @@ const Inputs = {
   },
   calc: (el) => {
     state.calc[el.dataset.field] = el.value === '' ? '' : num(el.value);
+    saveCalc();
+    const r = $('#calcResults');
+    if (r) r.innerHTML = calcResultsView();
+  },
+  calcName: (el) => {
+    state.calc.forName = el.value;
+    saveCalc();
     const r = $('#calcResults');
     if (r) r.innerHTML = calcResultsView();
   },
@@ -2595,9 +3839,11 @@ const Changes = {
     const u = unitById(el.value);
     if (u) Object.assign(state.calc, { unitId: u.id, tcp: u.tcp, rf: u.reservationFee, dpPercent: u.dpPercent, dpMonths: u.dpMonths });
     else state.calc.unitId = '';
+    saveCalc();
     renderMain();
   },
   leadAgent: (el) => { state.leadsView.agent = el.value; renderMain(); },
+  buyerAgent: (el) => { state.buyersView.agent = el.value; renderMain(); },
   calAgent: (el) => { state.cal.agent = el.value; renderMain(); },
   dealTripTime: async (el) => {
     const lead = leadById(el.dataset.id);
@@ -2608,8 +3854,18 @@ const Changes = {
     const lead = leadById(el.dataset.id);
     if (!lead) return;
     const patch = { trippingDate: el.value };
-    if (el.value && (lead.status === 'New Inquiry' || lead.status === 'Qualified')) patch.status = 'Tripping Scheduled';
+    if (el.value && EARLY_STATUSES.includes(lead.status)) patch.status = 'Scheduled Tripping';
     await saveLeadPatch(lead, patch, el.value ? 'Tripping date saved.' : 'Tripping date cleared.');
+  },
+  dealFollowDate: async (el) => {
+    const lead = leadById(el.dataset.id);
+    if (!lead) return;
+    await saveLeadPatch(lead, { nextFollowUp: el.value }, el.value ? 'Follow-up date saved.' : 'Follow-up cleared.');
+  },
+  dealFollowNote: async (el) => {
+    const lead = leadById(el.dataset.id);
+    if (!lead || el.value.trim() === (lead.followUpNote || '')) return;
+    await saveLeadPatch(lead, { followUpNote: el.value.trim() }, 'Note saved.');
   }
 };
 
@@ -2655,7 +3911,8 @@ const Submits = {
     const lead = leadById(d.leadId);
     if (!lead) { toast('Pumili ng client.', 'error'); return; }
     const patch = { trippingDate: d.trippingDate, trippingTime: d.trippingTime };
-    if (lead.status === 'New Inquiry' || lead.status === 'Qualified') patch.status = 'Tripping Scheduled';
+    if (d.trippingStatus !== undefined) patch.trippingStatus = d.trippingStatus;
+    if (EARLY_STATUSES.includes(lead.status)) patch.status = 'Scheduled Tripping';
     const res = await mutate('saveLead', Object.assign({}, lead, patch), 'Tripping scheduled.');
     if (!res) return;
     closeModal();
@@ -2697,6 +3954,35 @@ const Submits = {
       btn.disabled = false;
       if (input) input.focus();
     }
+  },
+  buyer: async (form) => {
+    const d = formData(form);
+    const res = await mutate('saveBuyer', Object.assign({}, buyerOf(d.leadId), d), 'Buyer saved.');
+    if (!res) return;
+    closeModal();
+    renderMain();
+  },
+  commission: async (form) => {
+    const d = formData(form);
+    if (!d.payoutStage) d.payoutStage = buyerOf(d.leadId).payoutStage;
+    const res = await mutate('saveBuyer', Object.assign({}, buyerOf(d.leadId), d), 'Commission saved.');
+    if (!res) return;
+    closeModal();
+    renderMain();
+  },
+  requirement: async (form) => {
+    const d = formData(form);
+    const existing = d.id ? (state.data.requirements || []).find((x) => x.id === d.id) : null;
+    const res = await mutate('saveRequirement', Object.assign({}, existing || {}, d, { active: true }), d.id ? 'Saved.' : 'Requirement added.');
+    if (!res) return;
+    openModal(requirementsView(d.leadId));
+    renderMain();
+  },
+  teamSettings: async (form) => {
+    const res = await mutate('saveTeamSettings', { teamName: formData(form).teamName }, 'Team name saved.');
+    if (!res) return;
+    closeModal();
+    render();
   },
   settings: async (form) => {
     const url = (formData(form).url || '').trim();
@@ -2759,19 +4045,31 @@ document.addEventListener('keydown', (e) => {
   }
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && state.user && apiMode() === 'sheets' && !$('#modalRoot').innerHTML) {
-    Api.call('bootstrap').then((res) => { applyData(res.data); renderMain(); }).catch(() => {});
-  }
+  if (document.visibilityState === 'visible' && state.user && apiMode() === 'sheets' && !$('#modalRoot').innerHTML) syncNow(false);
 });
+window.addEventListener('online', () => { if (state.offline && !$('#modalRoot').innerHTML) syncNow(false); });
 
 /* ============================== START ==================================== */
 
 async function start() {
+  applyTeamParam();
   setupPWA();
+  state.teamName = cachedTeamName();
+  if (state.teamName) document.title = state.teamName + ' · Ahente';
   const session = loadSession();
   if (session) {
     state.token = session.token;
     state.user = session.user;
+    // Saved data first (fast, works with weak signal), then fresh data in the background.
+    const cached = apiMode() === 'sheets' ? loadDataCache() : null;
+    if (cached) {
+      applyData(cached.data, true);
+      state.syncedAt = cached.at;
+      render();
+      checkMustChangePin();
+      syncNow(false);
+      return;
+    }
     showLoading('Loading your workspace...');
     try {
       const res = await Api.call('bootstrap');
@@ -2782,7 +4080,14 @@ async function start() {
       return;
     } catch (err) {
       hideLoading();
-      // Session expired, offline or server issue: go back to the login screen.
+      if (err.offline && state.user) {
+        // No signal: stay logged in and show the offline notice instead of logging out.
+        setOffline(true);
+        render();
+        toast(err.message, 'error');
+        return;
+      }
+      // Session expired or server issue: go back to the login screen.
       toast(err.message, 'error');
       clearSession();
       state.user = null;
@@ -2790,6 +4095,7 @@ async function start() {
     }
   }
   render();
+  loadTeamName();
 }
 
 start();

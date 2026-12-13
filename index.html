@@ -92,8 +92,11 @@ const CONFIG = {
   BANK_TERMS: [5, 10, 15, 20],
   INHOUSE_RATE: 16,
   INHOUSE_TERMS: [1, 2, 3, 4, 5],
-  INCOME_RULE: 0.30,
+  INCOME_RULE: 0.30,           // Bank and In-House: amortization at most 30% of gross monthly income
+  PAGIBIG_INCOME_RULE: 0.35,   // Pag-IBIG: at most 35% of gross monthly income
   PAGIBIG_MAX_LOAN: 6000000,
+  DP_DUE_BEFORE: 2,            // DP Due: from 2 days after the due date (late)...
+  DP_DUE_AHEAD: 5,             // ...up to 5 days before it
   // 'auto' = show the 1-click demo buttons only in Local Demo Mode.
   // true = always show them. false = never show them.
   SHOW_DEMO: 'auto'
@@ -131,6 +134,33 @@ const DEFAULT_REQUIREMENTS = [
   'Valid IDs (2 government IDs)', 'TIN Proof', 'Proof of Income (COE / Payslips / ITR)',
   'Birth or Marriage Certificate', 'Proof of Billing', 'Signed Reservation / Buyer Forms'
 ];
+/* Buyer Type presets: [key, name]. Same key = same document (status carries over). Same as BUYER_PRESETS in Code.gs. */
+const BUYER_TYPES = ['Local', 'OFW', 'Self-Employed'];
+const BUYER_PRESETS = {
+  'Local': [
+    ['ids', '2 Valid IDs'], ['civil', 'Birth/Marriage Cert (PSA)'], ['income', 'COE + 3 mos Payslips/ITR'],
+    ['billing', 'Proof of Billing'], ['forms', 'Signed Developer Forms'], ['rf', 'Reservation Fee Receipt'],
+    ['dp', 'DP/Equity Payment Proof']
+  ],
+  'OFW': [
+    ['passport', 'Passport + 2 Valid IDs'], ['civil', 'Birth/Marriage Cert (PSA)'], ['contract', 'POEA/Validated Job Contract'],
+    ['spa', 'Consularized/Apostilled SPA'], ['remit', '3–6 mos Remittance/Payslips'], ['forms', 'Signed Developer Forms'],
+    ['rfdp', 'Reservation + DP Proof']
+  ],
+  'Self-Employed': [
+    ['ids', '2 Valid IDs'], ['civil', 'Birth/Marriage Cert (PSA)'], ['permits', "DTI/SEC & Mayor's Permit"],
+    ['itr', '2 yrs ITR/Audited FS'], ['bankstmt', '6 mos Bank Statements'], ['forms', 'Signed Developer Forms'],
+    ['rfdp', 'Reservation + DP Proof']
+  ]
+};
+const DEFAULT_REQ_KEYS = {
+  'Valid IDs (2 government IDs)': 'ids', 'TIN Proof': 'tin', 'Proof of Income (COE / Payslips / ITR)': 'income',
+  'Birth or Marriage Certificate': 'civil', 'Proof of Billing': 'billing', 'Signed Reservation / Buyer Forms': 'forms'
+};
+const REQ_KEY_ALT = { rfdp: ['rf'], rf: ['rfdp'] };
+const BUYER_TYPE_STYLE = { 'Local': 'bg-emerald-50 text-emerald-800', 'OFW': 'bg-sky-50 text-sky-800', 'Self-Employed': 'bg-violet-50 text-violet-800' };
+/* Buyers still paying DP/equity: these get DP Due alerts. */
+const DP_PAYING_DEALS = ['Reserved', 'Partial DP'];
 const DEAL_STYLE = {
   'Reserved': 'bg-gold-100 text-gold-700',
   'Partial DP': 'bg-sky-100 text-sky-800',
@@ -194,6 +224,19 @@ const firstName = (name) => String(name || '').split(' ')[0];
 const toBool = (v, fallback) => (v === undefined || v === null || v === '') ? fallback : (v === true || String(v).toLowerCase() === 'true' || v === 'on');
 const isWeakPin = (pin) => /^(\d)\1+$/.test(pin) || '01234567890'.includes(pin) || '09876543210'.includes(pin);
 const initials = (name) => String(name || '?').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
+/** Day of the month 1-31, or 0 when blank or not a valid day. */
+const cleanDueDay = (v) => { const n = Math.round(num(v)); return n >= 1 && n <= 31 ? n : 0; };
+const ordinal = (n) => n + ((n % 100 >= 11 && n % 100 <= 13) ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th'));
+/** Which checklist document a requirement is (preset or old default), or '' for an item added by hand. */
+function reqKey(name) {
+  name = String(name || '').trim();
+  if (DEFAULT_REQ_KEYS[name]) return DEFAULT_REQ_KEYS[name];
+  for (const t of BUYER_TYPES) {
+    const hit = BUYER_PRESETS[t].find((item) => item[1] === name);
+    if (hit) return hit[0];
+  }
+  return '';
+}
 
 function isoDay(offset = 0) {
   const d = new Date();
@@ -442,12 +485,16 @@ function buildSeed() {
   const tripTimes = { 'L-001': '09:00', 'L-003': '10:00', 'L-004': '13:00', 'L-006': '10:30', 'L-007': '09:00', 'L-009': '14:00', 'L-010': '11:00', 'L-011': '10:00' };
   const tripStatus = { 'L-001': 'Confirmed', 'L-003': 'Showed Up', 'L-004': 'Showed Up', 'L-007': 'Showed Up', 'L-009': 'Confirmed', 'L-010': 'Showed Up', 'L-011': 'Showed Up' };
   const followUps = { 'L-002': [-1, 'Itanong kung natanggap ang computation.'], 'L-005': [0, 'I-send ang sample computation.'] };
+  const dps = { 'L-003': [16250, 2], 'L-010': [6000, -1] };
   leads.forEach(function (l) {
     l.trippingTime = l.trippingDate ? (tripTimes[l.id] || '09:00') : '';
     l.trippingStatus = l.trippingDate ? (tripStatus[l.id] || '') : '';
     const f = followUps[l.id];
     l.nextFollowUp = f ? isoDay(f[0]) : '';
     l.followUpNote = f ? f[1] : '';
+    const dp = dps[l.id];
+    l.dpMonthlyAmt = dp ? dp[0] : 0;
+    l.dpDueDay = dp ? Number(isoDay(dp[1]).slice(8, 10)) : 0;
   });
 
   // Sample buyers and checklists. Same as sampleData_() in Code.gs.
@@ -459,7 +506,7 @@ function buildSeed() {
       id: 'B-' + leadId, leadId, unitBlockLot, reservationDate: day(resOffset), tcp, amountPaid,
       dealStatus, commissionRate: rate, grossCommission: gross, deductions, netCommission: gross - deductions,
       payoutStage, expectedPayoutDate: payOffset === null ? '' : day(payOffset), amountReleased: released, notes: '',
-      createdAt: buyerStamp, updatedBy: 'Carmela Reyes', updatedAt: buyerStamp
+      createdAt: buyerStamp, updatedBy: 'Carmela Reyes', updatedAt: buyerStamp, buyerType: ''
     };
   };
   const buyers = [
@@ -573,7 +620,7 @@ const LocalBackend = {
   handle(action, payload, token) {
     const db = this.load();
     try {
-      if (action === 'ping') return { ok: true, app: 'Ahente', mode: 'local', version: '1.5', teamName: db.teamName || 'Demo Team', time: nowIso() };
+      if (action === 'ping') return { ok: true, app: 'Ahente', mode: 'local', version: '1.6', teamName: db.teamName || 'Demo Team', time: nowIso() };
       if (action === 'login') return this.login(db, payload || {});
       const userId = db.sessions[token];
       const user = db.users.find((u) => u.id === userId && u.active);
@@ -645,6 +692,10 @@ const LocalBackend = {
           break;
         case 'saveRequirement':
           res = { ok: true, saved: this.saveRequirement(db, payload, user) };
+          res.data = this.bootstrap(db, user);
+          break;
+        case 'setBuyerType':
+          res = { ok: true, saved: this.setBuyerType(db, payload, user) };
           res.data = this.bootstrap(db, user);
           break;
         case 'saveTeamSettings': {
@@ -835,6 +886,9 @@ const LocalBackend = {
     const followRaw = has('nextFollowUp') ? String(p.nextFollowUp || '').slice(0, 10) : (lead ? String(lead.nextFollowUp || '') : '');
     const nextFollowUp = /^\d{4}-\d{2}-\d{2}$/.test(followRaw) ? followRaw : '';
     const followUpNote = has('followUpNote') ? this.clean(p.followUpNote, 300) : (lead ? String(lead.followUpNote || '') : '');
+    const dpMonthlyAmt = has('dpMonthlyAmt') ? Math.round(Math.max(num(p.dpMonthlyAmt), 0) * 100) / 100 : (lead ? num(lead.dpMonthlyAmt) : 0);
+    const dpDueDay = has('dpDueDay') ? cleanDueDay(p.dpDueDay) : (lead ? cleanDueDay(lead.dpDueDay) : 0);
+    const oldDp = lead ? num(lead.dpMonthlyAmt) + '|' + cleanDueDay(lead.dpDueDay) : '';
     const now = nowIso();
     const oldStatus = lead ? lead.status : null;
     const oldAgent = lead ? lead.agentId : null;
@@ -851,6 +905,8 @@ const LocalBackend = {
       trippingStatus: tripStatus,
       nextFollowUp,
       followUpNote,
+      dpMonthlyAmt,
+      dpDueDay,
       agentId: agent.id,
       agentName: agent.name,
       notes: this.clean(p.notes, 1500),
@@ -864,6 +920,9 @@ const LocalBackend = {
       if (oldStatus !== status) this.systemChat(db, rec.id, user.name + ' moved this deal to ' + status + '.');
       if (oldAgent !== agent.id) this.systemChat(db, rec.id, user.name + ' assigned this deal to ' + agent.name + '.');
       if (tripStatus && tripStatus !== oldTripStatus) this.systemChat(db, rec.id, user.name + ' marked the tripping as ' + tripStatus + '.');
+      if (dpMonthlyAmt > 0 && dpDueDay > 0 && oldDp !== dpMonthlyAmt + '|' + dpDueDay) {
+        this.systemChat(db, rec.id, user.name + ' set the monthly DP to ' + plainPeso(dpMonthlyAmt) + ', due every ' + ordinal(dpDueDay) + ' of the month.');
+      }
     }
     if (BUYER_LEAD_STATUSES.includes(status)) this.ensureBuyer(db, rec, user.name);
     return rec;
@@ -879,11 +938,12 @@ const LocalBackend = {
       id: 'B-' + lead.id, leadId: lead.id, unitBlockLot: '', reservationDate: isoDay(0),
       tcp: 0, amountPaid: 0, dealStatus: lead.status === 'Closed' ? 'Complete DP / For Loan Take-Out' : 'Reserved',
       commissionRate: 0, grossCommission: 0, deductions: 0, netCommission: 0, payoutStage: 'Pending Docs',
-      expectedPayoutDate: '', amountReleased: 0, notes: '', createdAt: now, updatedBy: byName, updatedAt: now
+      expectedPayoutDate: '', amountReleased: 0, notes: '', createdAt: now, updatedBy: byName, updatedAt: now,
+      buyerType: 'Local'
     };
     db.buyers.push(rec);
     if (!db.requirements.some((r) => r.leadId === lead.id)) {
-      DEFAULT_REQUIREMENTS.forEach((name, i) => {
+      BUYER_PRESETS.Local.forEach(([, name], i) => {
         db.requirements.push({
           id: 'R-' + lead.id + '-' + (i + 1), leadId: lead.id, name, status: 'Pending', dueDate: '', notes: '',
           sortOrder: i + 1, active: true, updatedBy: byName, updatedAt: now
@@ -891,6 +951,59 @@ const LocalBackend = {
       });
     }
     return rec;
+  },
+
+  // Same as applyBuyerPreset_ in Code.gs: reuse the same document, hide old checklist items, keep hand-added items.
+  applyBuyerPreset(db, leadId, type, byName) {
+    const preset = BUYER_PRESETS[type];
+    if (!preset) throw new Error('Unknown buyer type.');
+    const mine = db.requirements.filter((r) => r.leadId === leadId);
+    const used = new Set();
+    const now = nowIso();
+    const touch = (r) => { r.updatedBy = byName; r.updatedAt = now; };
+    const pick = (test) => {
+      const free = mine.filter((r) => !used.has(r.id) && test(r));
+      return free.find((r) => r.active) || free[0] || null;
+    };
+    preset.forEach(([key, name], i) => {
+      let r = pick((x) => String(x.name).trim() === name) ||
+        pick((x) => reqKey(x.name) === key) ||
+        pick((x) => (REQ_KEY_ALT[key] || []).includes(reqKey(x.name)));
+      if (r) {
+        used.add(r.id);
+        if (r.name !== name || !r.active || num(r.sortOrder) !== i + 1) {
+          Object.assign(r, { name, active: true, sortOrder: i + 1 });
+          touch(r);
+        }
+      } else {
+        r = { id: uid('R'), leadId, name, status: 'Pending', dueDate: '', notes: '', sortOrder: i + 1, active: true };
+        used.add(r.id);
+        touch(r);
+        db.requirements.push(r);
+      }
+    });
+    let next = preset.length;
+    mine.filter((r) => !used.has(r.id) && r.active)
+      .sort((a, b) => num(a.sortOrder) - num(b.sortOrder))
+      .forEach((r) => {
+        if (reqKey(r.name)) { r.active = false; touch(r); return; }
+        next++;
+        if (num(r.sortOrder) !== next) { r.sortOrder = next; touch(r); }
+      });
+  },
+
+  setBuyerType(db, p, user) {
+    const lead = this.buyerLead(db, p.leadId, user);
+    const type = String(p.buyerType || '').trim();
+    if (!BUYER_TYPES.includes(type)) throw new Error('Buyer Type: Local, OFW o Self-Employed lang.');
+    const b = this.ensureBuyer(db, lead, user.name);
+    const old = String(b.buyerType || '');
+    this.applyBuyerPreset(db, lead.id, type, user.name);
+    b.buyerType = type;
+    b.updatedBy = user.name;
+    b.updatedAt = nowIso();
+    if (old !== type) this.systemChat(db, lead.id, user.name + ' set the buyer type to ' + type + '. The document checklist was updated.');
+    return b;
   },
 
   buyerLead(db, leadId, user) {
@@ -1179,7 +1292,7 @@ const state = {
 };
 
 function defaultCalc() {
-  return { unitId: '', show: 'all', forName: '', tcp: 2500000, rf: 20000, dpPercent: 10, dpMonths: 24, pagibigRate: CONFIG.PAGIBIG_RATE, bankRate: CONFIG.BANK_RATE, inhouseRate: CONFIG.INHOUSE_RATE };
+  return { unitId: '', show: 'all', forName: '', tcp: 2500000, rf: 20000, dpPercent: 10, dpMonths: 24, pagibigRate: CONFIG.PAGIBIG_RATE, bankRate: CONFIG.BANK_RATE, inhouseRate: CONFIG.INHOUSE_RATE, buyerIncome: '', coIncome: '' };
 }
 /* The calculator remembers its last inputs on this phone (works offline). */
 function loadCalc() {
@@ -1385,17 +1498,33 @@ function computeLoan(input) {
   const netDownpayment = Math.max(downpayment - rf, 0);
   const monthlyEquity = dpMonths > 0 ? netDownpayment / dpMonths : netDownpayment;
   const loanable = Math.max(tcp - downpayment, 0);
-  const row = (rate) => (years) => {
+  // Required gross income = monthly amortization / GMI ratio (35% Pag-IBIG, 30% Bank and In-House).
+  const row = (rate, ratio) => (years) => {
     const monthly = amortization(loanable, rate, years);
-    return { years, monthly, income: monthly / CONFIG.INCOME_RULE };
+    return { years, monthly, income: monthly / ratio };
   };
+  const buyerIncome = Math.max(num(input.buyerIncome), 0);
+  const coIncome = Math.max(num(input.coIncome), 0);
   return {
     tcp, rf, dpPercent, dpMonths, pagibigRate, bankRate, inhouseRate, downpayment, netDownpayment, monthlyEquity, loanable,
-    pagibig: CONFIG.PAGIBIG_TERMS.map(row(pagibigRate)),
-    bank: CONFIG.BANK_TERMS.map(row(bankRate)),
-    inhouse: CONFIG.INHOUSE_TERMS.map(row(inhouseRate)),
-    overPagibigCap: loanable > CONFIG.PAGIBIG_MAX_LOAN
+    pagibig: CONFIG.PAGIBIG_TERMS.map(row(pagibigRate, CONFIG.PAGIBIG_INCOME_RULE)),
+    bank: CONFIG.BANK_TERMS.map(row(bankRate, CONFIG.INCOME_RULE)),
+    inhouse: CONFIG.INHOUSE_TERMS.map(row(inhouseRate, CONFIG.INCOME_RULE)),
+    overPagibigCap: loanable > CONFIG.PAGIBIG_MAX_LOAN,
+    buyerIncome, coIncome, combinedIncome: buyerIncome + coIncome
   };
+}
+
+/**
+ * Co-borrower pre-qualification for one financing type.
+ * Qualified = Buyer + Co-Borrower gross income covers the Required Gross Income of at least one term.
+ * Gives the shortest term that fits, or how much is short at the longest term.
+ */
+function preQual(rows, combined) {
+  if (!(combined > 0) || !rows.length) return null;
+  const fit = rows.filter((r) => r.income > 0 && combined >= r.income).sort((a, b) => a.years - b.years)[0];
+  const longest = rows.slice().sort((a, b) => b.years - a.years)[0];
+  return fit ? { ok: true, row: fit } : { ok: false, row: longest, short: longest.income - combined };
 }
 
 function unitById(id) { return (state.data.units || []).find((u) => u.id === id); }
@@ -1484,7 +1613,9 @@ function computationText(c) {
     });
   }
   lines.push('');
-  lines.push('Required income is based on the 30 percent rule (amortization should be at most 30 percent of gross monthly income).');
+  lines.push('Required income: the monthly amortization should be at most ' +
+    (show === 'pagibig' ? '35 percent' : show === 'all' ? '35 percent (Pag-IBIG) or 30 percent (bank and in-house)' : '30 percent') +
+    ' of the gross monthly income. Pwedeng isama ang income ng co-borrower.');
   lines.push('This is an estimate only. Final amounts depend on ' + (show === 'inhouse' ? 'the developer' : show === 'pagibig' ? 'Pag-IBIG' : show === 'bank' ? 'bank' : 'Pag-IBIG, bank or developer') + ' approval and current rates.');
   if (state.user) {
     lines.push('');
@@ -1501,6 +1632,74 @@ function addDays(iso, n) {
   const p = String(iso).slice(0, 10).split('-').map(Number);
   const d = new Date(p[0], p[1] - 1, p[2] + n);
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+/* ============================== DP / EQUITY DUE ========================== */
+
+function dayDiff(fromIso, toIso) {
+  const ms = (iso) => { const p = String(iso).slice(0, 10).split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]); };
+  return Math.round((ms(toIso) - ms(fromIso)) / 86400000);
+}
+/** The due date in a month (day 31 in a 30-day month = the 30th). monthOffset: -1 last month, 0 this month, 1 next month. */
+function dpDueDateIn(dueDay, monthOffset, today) {
+  const p = today.split('-').map(Number);
+  const first = new Date(p[0], p[1] - 1 + monthOffset, 1);
+  const last = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  return first.getFullYear() + '-' + String(first.getMonth() + 1).padStart(2, '0') + '-' + String(Math.min(dueDay, last)).padStart(2, '0');
+}
+/** A Reserved / Partial DP buyer with a monthly DP amount and due day. */
+function isDpPayer(l) {
+  return isBuyerLead(l) && DP_PAYING_DEALS.includes(buyerOf(l.id).dealStatus) && num(l.dpMonthlyAmt) > 0 && cleanDueDay(l.dpDueDay) > 0;
+}
+/** The next due date, counting one that passed up to DP_DUE_BEFORE days ago. { date, diff } (diff = days from today). */
+function nextDpDue(l, today = isoDay(0)) {
+  const day = cleanDueDay(l.dpDueDay);
+  if (!day) return null;
+  for (const m of [-1, 0, 1, 2]) {
+    const date = dpDueDateIn(day, m, today);
+    const diff = dayDiff(today, date);
+    if (diff >= -CONFIG.DP_DUE_BEFORE) return { date, diff };
+  }
+  return null;
+}
+/** DP Due Soon: from 2 days late up to 5 days ahead. */
+function dpDueSoon(l) {
+  if (!isDpPayer(l)) return null;
+  const d = nextDpDue(l);
+  return d && d.diff <= CONFIG.DP_DUE_AHEAD ? d : null;
+}
+/** short = without the date (for small cards). */
+function dpDueLabel(d, short) {
+  if (d.diff === 0) return 'DP due ngayon';
+  if (d.diff === 1) return 'DP due bukas';
+  if (d.diff > 1) return 'DP due sa ' + d.diff + ' araw' + (short ? '' : ' (' + shortDate(d.date) + ')');
+  return 'DP late ' + (-d.diff) + ' araw' + (short ? '' : ' (' + shortDate(d.date) + ')');
+}
+function dpDueCls(d) {
+  return d.diff < 0 ? 'bg-rose-100 text-rose-700' : d.diff <= 1 ? 'bg-amber-100 text-amber-800' : 'bg-teal-50 text-teal-800';
+}
+
+/** Polite Taglish payment reminder: buyer name, monthly DP, project and due day. */
+function dpReminderText(l) {
+  const me = state.user || { name: '' };
+  const b = buyerOf(l.id);
+  const unit = projectNameOf(l) + (b.unitBlockLot ? ', ' + b.unitBlockLot : '');
+  const day = cleanDueDay(l.dpDueDay);
+  const d = nextDpDue(l);
+  const lines = [
+    'Hi ' + firstName(l.clientName) + ', magandang araw po! Si ' + firstName(me.name) + ' po ito.',
+    '',
+    'Friendly reminder lang po sa monthly DP/equity ninyo para sa ' + unit + ':',
+    'Amount: ' + plainPeso(l.dpMonthlyAmt),
+    'Due date: ' + (d ? shortDate(d.date) + ' (tuwing ika-' + day + ' ng buwan)' : 'tuwing ika-' + day + ' ng buwan'),
+    ''
+  ];
+  if (d && d.diff < 0) lines.push('Lumipas na po nang kaunti ang due date. Kung nakapagbayad na po kayo, salamat po at pasensya na sa abala.');
+  else lines.push('Kung nakapagbayad na po kayo, salamat po!');
+  lines.push('Paki-send na lang po dito ang picture ng resibo o proof of payment para ma-update natin ang record ninyo.', '',
+    'Kung may tanong po kayo o kailangan ng tulong sa payment, message lang po anytime.', '', 'Salamat po!', me.name);
+  if (me.phone) lines.push(me.phone);
+  return lines.join('\n');
 }
 
 /** What needs attention today, one row per lead. rank 1 = most urgent. A future follow-up date snoozes follow-up items. */
@@ -1542,6 +1741,10 @@ function dueItems() {
         const parts = [lacking ? lacking + ' lacking' : '', due ? due + ' due na' : '', !lacking && !due ? open.length + ' pending' : ''].filter(Boolean);
         reasons.push({ rank: lacking || due ? 2 : 5, text: 'Docs: ' + parts.join(', '), cls: 'bg-orange-100 text-orange-800', script: 'docs' });
       }
+    }
+    const dp = dpDueSoon(l);
+    if (dp && !snoozed) {
+      reasons.push({ rank: dp.diff <= 0 ? 2 : dp.diff <= 2 ? 3 : 5, text: dpDueLabel(dp) + ': ' + pesoWhole(l.dpMonthlyAmt), cls: dpDueCls(dp), script: 'dpReminder' });
     }
     if (reasons.length) {
       reasons.sort((a, b) => a.rank - b.rank);
@@ -1595,6 +1798,7 @@ const SCRIPT_DEFS = [
   { id: 'noShow', stage: 'Scheduled Tripping', title: 'Bagong schedule (no-show)' },
   { id: 'reserved', stage: 'Reserved', title: 'Congrats at documents' },
   { id: 'docs', stage: 'Reserved', title: 'Paalala sa kulang na docs', buyerOnly: true },
+  { id: 'dpReminder', stage: 'Reserved', title: 'Paalala sa monthly DP', dpOnly: true },
   { id: 'docsLoan', stage: 'Docs/Loan Processing', title: 'Update sa loan processing' },
   { id: 'closed', stage: 'Closed', title: 'Salamat at referral' }
 ];
@@ -1675,6 +1879,8 @@ function scriptText(id, l) {
     }
     case 'docs':
       return reminderText(l.id);
+    case 'dpReminder':
+      return dpReminderText(l);
     case 'docsLoan': {
       const docs = docLines(l.id);
       const via = { 'Pag-IBIG': ' sa Pag-IBIG', 'Bank': ' sa bank', 'In-House': ' sa developer (in-house)' }[l.financing] || '';
@@ -1703,7 +1909,7 @@ function scriptText(id, l) {
 function scriptsView(leadId, pick) {
   const l = leadById(leadId);
   if (!l) return '';
-  const defs = SCRIPT_DEFS.filter((d) => !d.buyerOnly || isBuyerLead(l));
+  const defs = SCRIPT_DEFS.filter((d) => (!d.buyerOnly || isBuyerLead(l)) && (!d.dpOnly || isDpPayer(l)));
   const cur = defs.some((d) => d.id === pick) ? pick : defaultScriptId(l);
   const def = defs.find((d) => d.id === cur);
   return `
@@ -1952,6 +2158,23 @@ function dashboardStats() {
   };
 }
 
+/** KPI card: buyers whose monthly DP is due soon (2 days late up to 5 days ahead). Tap = Leads tab, DP Due filter. */
+function dpDueCard() {
+  const list = state.data.leads.filter((l) => dpDueSoon(l));
+  const total = list.reduce((s, l) => s + num(l.dpMonthlyAmt), 0);
+  const late = list.filter((l) => dpDueSoon(l).diff < 0).length;
+  return `
+    <button type="button" data-action="statJump" data-tab="leads" data-status="DP Due" class="w-full text-left bg-white rounded-2xl p-4 shadow-sm border ${list.length ? 'border-teal-200' : 'border-slate-100'} active:scale-[.99] flex items-center gap-3">
+      <span class="w-10 h-10 rounded-xl ${list.length ? 'bg-teal-100 text-teal-800' : 'bg-slate-100 text-slate-500'} flex items-center justify-center shrink-0">${icon('banknotes', 'w-5 h-5')}</span>
+      <div class="flex-1 min-w-0">
+        <div class="text-sm font-extrabold text-slate-900">DP Due Soon</div>
+        <div class="text-[11px] text-slate-500 truncate">${list.length ? pesoWhole(total) + ' na DP/equity' + (late ? ' · ' + late + ' late' : '') : 'Walang DP na due ngayong linggo'}</div>
+      </div>
+      <span class="text-3xl font-extrabold ${list.length ? 'text-teal-800' : 'text-slate-300'}">${list.length}</span>
+      ${icon('chevronRight', 'w-5 h-5 text-slate-300')}
+    </button>`;
+}
+
 function homeView() {
   const s = dashboardStats();
   const anns = state.data.announcements;
@@ -1982,6 +2205,8 @@ function homeView() {
     </div>
 
     ${dueTodayView()}
+
+    ${dpDueCard()}
 
     ${top ? `
     <div class="relative rounded-3xl p-5 text-white shadow-lg overflow-hidden ${top.priority === 'Urgent' ? 'bg-gradient-to-br from-gold-500 via-gold-600 to-amber-700' : 'bg-gradient-to-br from-emerald-700 to-emerald-900'}">
@@ -2322,6 +2547,16 @@ function computeView() {
         </div>
       </details>
     </div>
+    <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-100 space-y-3">
+      <div>
+        <div class="font-bold text-sm text-slate-900">Pre-Qualification (Co-Borrower)</div>
+        <p class="text-[11px] text-slate-500">Optional. Para makita kung pasok ang income ng buyer, kasama ang co-borrower. Hindi ito kasama sa ise-send sa client.</p>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        ${input('buyerIncome', 'Buyer Gross Monthly Income (₱)', k.buyerIncome, 'PHP')}
+        ${input('coIncome', 'Co-Borrower Gross Monthly Income (₱)', k.coIncome, 'PHP')}
+      </div>
+    </div>
     <div id="calcResults">${calcResultsView()}</div>
   </section>`;
 }
@@ -2335,11 +2570,12 @@ function calcResultsView() {
       <div class="text-lg font-extrabold leading-tight mt-0.5">${value}</div>
       ${sub ? `<div class="text-[10px] opacity-60 mt-0.5">${sub}</div>` : ''}
     </div>`;
-  const table = (title, rate, rows, accent) => `
+  const combined = c.combinedIncome;
+  const table = (title, rate, rows, accent, ratio) => `
     <div class="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
       <div class="px-4 py-3 ${accent} flex items-center justify-between">
         <div class="font-bold text-sm">${title}</div>
-        <div class="text-[11px] font-bold opacity-80">${rate}% per year</div>
+        <div class="text-[11px] font-bold opacity-80">${rate}% per year · ${ratio}% GMI</div>
       </div>
       <div class="grid grid-cols-3 text-[10px] font-bold uppercase tracking-wide text-slate-400 px-4 pt-2.5 pb-1">
         <span>Term</span><span class="text-right">Monthly</span><span class="text-right">Req. Income</span>
@@ -2348,9 +2584,38 @@ function calcResultsView() {
         <div class="grid grid-cols-3 items-center px-4 py-2.5 border-t border-slate-100 text-sm">
           <span class="font-semibold text-slate-700">${r.years} yrs</span>
           <span class="text-right font-extrabold text-slate-900">${peso(r.monthly)}</span>
-          <span class="text-right text-slate-600">${peso(r.income)}</span>
+          <span class="text-right ${combined > 0 ? (combined >= r.income ? 'text-emerald-700 font-semibold' : 'text-rose-600') : 'text-slate-600'}">${peso(r.income)}${combined > 0 ? (combined >= r.income ? ' ✅' : ' ⚠️') : ''}</span>
         </div>`).join('')}
     </div>`;
+  const qualLine = (label, rows) => {
+    const q = preQual(rows, combined);
+    if (!q) return '';
+    return `
+      <div class="px-4 py-3 border-t border-slate-100">
+        <div class="flex items-center justify-between gap-2">
+          <div class="text-sm font-bold text-slate-900">${label}</div>
+          <span class="text-[11px] font-extrabold rounded-full px-2.5 py-1 whitespace-nowrap ${q.ok ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}">${q.ok ? 'Qualified ✅' : 'Needs Co-Borrower / Longer Term ⚠️'}</span>
+        </div>
+        <div class="text-[11px] text-slate-500 mt-1">${q.ok
+          ? 'Pasok simula ' + q.row.years + (q.row.years === 1 ? ' yr' : ' yrs') + ': ' + peso(q.row.monthly) + '/month, need ' + peso(q.row.income) + ' income'
+          : 'Kulang ng ' + peso(q.short) + ' kahit sa ' + q.row.years + (q.row.years === 1 ? ' yr' : ' yrs') + ' (need ' + peso(q.row.income) + ' income)'}</div>
+      </div>`;
+  };
+  const preQualCard = combined > 0 ? `
+    <div class="bg-white rounded-2xl shadow-sm border border-emerald-100 overflow-hidden">
+      <div class="px-4 py-3 bg-emerald-50 flex items-center justify-between gap-2">
+        <div>
+          <div class="text-[10px] font-bold uppercase tracking-wide text-emerald-700">Combined Income</div>
+          <div class="text-lg font-extrabold text-emerald-900 leading-tight">${peso(combined)}</div>
+        </div>
+        <div class="text-[10px] text-right text-emerald-800">Buyer ${peso(c.buyerIncome)}<br>Co-Borrower ${peso(c.coIncome)}</div>
+      </div>
+      ${show === 'pagibig' || show === 'all' ? qualLine('Pag-IBIG', c.pagibig) : ''}
+      ${show === 'bank' || show === 'all' ? qualLine('Bank', c.bank) : ''}
+      ${show === 'inhouse' || show === 'all' ? qualLine('In-House', c.inhouse) : ''}
+      ${(show === 'pagibig' || show === 'all') && c.overPagibigCap ? '<p class="px-4 pb-3 text-[11px] text-rose-700">Paalala: lampas sa Pag-IBIG max loan, kaya kahit pasok ang income, kailangan pa rin ng mas malaking DP o bank.</p>' : ''}
+    </div>` : `
+    <div class="text-[11px] text-slate-500 bg-white border border-dashed border-slate-300 rounded-2xl px-4 py-3">Ilagay ang Buyer at Co-Borrower income sa itaas para makita kung Qualified ✅.</div>`;
   return `
   <div class="space-y-3">
     <div class="grid grid-cols-2 gap-3">
@@ -2360,10 +2625,11 @@ function calcResultsView() {
       ${box('Total Contract Price', peso(c.tcp), 'Reservation ' + peso(c.rf), 'bg-white border border-slate-100 text-slate-900')}
     </div>
     ${(show === 'pagibig' || show === 'all') && c.overPagibigCap ? `<div class="text-xs bg-rose-50 text-rose-700 rounded-xl p-3 font-medium">Lampas sa Pag-IBIG max loan na ${pesoWhole(CONFIG.PAGIBIG_MAX_LOAN)}. Kailangan ng mas malaking downpayment o bank financing.</div>` : ''}
-    ${show === 'pagibig' || show === 'all' ? table('Pag-IBIG Housing Loan', c.pagibigRate, c.pagibig, 'bg-emerald-700 text-white') : ''}
-    ${show === 'bank' || show === 'all' ? table('Bank Financing', c.bankRate, c.bank, 'bg-slate-800 text-white') : ''}
-    ${show === 'inhouse' || show === 'all' ? table('In-House Financing', c.inhouseRate, c.inhouse, 'bg-orange-600 text-white') : ''}
-    <p class="text-[11px] text-slate-500 px-1 leading-relaxed">Required Gross Monthly Income uses the 30 percent rule: the monthly amortization should be at most 30 percent of the client's gross income. Estimates only.</p>
+    ${preQualCard}
+    ${show === 'pagibig' || show === 'all' ? table('Pag-IBIG Housing Loan', c.pagibigRate, c.pagibig, 'bg-emerald-700 text-white', 35) : ''}
+    ${show === 'bank' || show === 'all' ? table('Bank Financing', c.bankRate, c.bank, 'bg-slate-800 text-white', 30) : ''}
+    ${show === 'inhouse' || show === 'all' ? table('In-House Financing', c.inhouseRate, c.inhouse, 'bg-orange-600 text-white', 30) : ''}
+    <p class="text-[11px] text-slate-500 px-1 leading-relaxed">Required Gross Monthly Income = monthly amortization ÷ GMI ratio: 35% para sa Pag-IBIG, 30% para sa Bank at In-House. Combined Income = Buyer + Co-Borrower. Estimates only; ang final ay depende sa approval.</p>
     <div class="rounded-3xl overflow-hidden shadow-lg border border-emerald-100 bg-white">
       <div class="bg-gradient-to-br from-emerald-700 to-emerald-900 text-white px-4 py-3 flex items-center gap-2">
         ${icon('send', 'w-5 h-5 text-gold-200')}
@@ -2480,12 +2746,16 @@ function calendarView() {
 function filteredLeads(ignoreStatus) {
   const v = state.leadsView;
   const q = v.search.toLowerCase();
-  return state.data.leads.filter((l) => {
-    if (!ignoreStatus && v.status !== 'All' && l.status !== v.status) return false;
+  const list = state.data.leads.filter((l) => {
+    if (!ignoreStatus && v.status === 'DP Due') { if (!dpDueSoon(l)) return false; }
+    else if (!ignoreStatus && v.status !== 'All' && l.status !== v.status) return false;
     if (isLeader() && v.agent !== 'All' && l.agentId !== v.agent) return false;
     if (!q) return true;
     return [l.clientName, l.contact, projectNameOf(l), l.agentName, l.financing, l.notes].join(' ').toLowerCase().includes(q);
   });
+  // DP Due: earliest due date first.
+  if (!ignoreStatus && v.status === 'DP Due') list.sort((a, b) => dpDueSoon(a).diff - dpDueSoon(b).diff);
+  return list;
 }
 
 function leadsView() {
@@ -2493,6 +2763,7 @@ function leadsView() {
   const base = filteredLeads(true);
   const counts = { All: base.length };
   LEAD_STATUSES.forEach((s) => { counts[s] = base.filter((l) => l.status === s).length; });
+  counts['DP Due'] = base.filter((l) => dpDueSoon(l)).length;
   const agentOptions = state.data.agents;
   return `
   <section class="p-4 space-y-3 fade-in">
@@ -2515,9 +2786,9 @@ function leadsView() {
       </select>` : ''}
     </div>
     <div class="flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 pb-1">
-      ${['All'].concat(LEAD_STATUSES).map((s) => `
-        <button type="button" data-action="leadTab" data-status="${esc(s)}" class="shrink-0 inline-flex items-center gap-1.5 text-xs font-semibold rounded-full px-3.5 py-2 border ${v.status === s ? 'bg-emerald-700 text-white border-emerald-700' : 'bg-white text-slate-600 border-slate-200'}">
-          ${s === 'All' ? '' : `<span class="w-2 h-2 rounded-full ${STATUS_DOT[s]}"></span>`}${esc(s)}
+      ${['All', 'DP Due'].concat(LEAD_STATUSES).map((s) => `
+        <button type="button" data-action="leadTab" data-status="${esc(s)}" class="shrink-0 inline-flex items-center gap-1.5 text-xs font-semibold rounded-full px-3.5 py-2 border ${v.status === s ? (s === 'DP Due' ? 'bg-teal-700 text-white border-teal-700' : 'bg-emerald-700 text-white border-emerald-700') : (s === 'DP Due' && counts[s] ? 'bg-teal-50 text-teal-800 border-teal-200' : 'bg-white text-slate-600 border-slate-200')}">
+          ${s === 'All' ? '' : s === 'DP Due' ? icon('banknotes', 'w-3.5 h-3.5') : `<span class="w-2 h-2 rounded-full ${STATUS_DOT[s]}"></span>`}${esc(s)}
           <span class="${v.status === s ? 'bg-white/20' : 'bg-slate-100'} rounded-full px-1.5 text-[10px]">${counts[s]}</span>
         </button>`).join('')}
     </div>
@@ -2527,11 +2798,22 @@ function leadsView() {
 
 function leadCards() {
   const list = filteredLeads(false);
-  if (!list.length) return `<div class="bg-white rounded-2xl p-6 text-center text-sm text-slate-500 border border-slate-100">Walang lead dito. Tap <b>Add Lead</b> para magdagdag.</div>`;
+  if (!list.length) {
+    return state.leadsView.status === 'DP Due'
+      ? `<div class="bg-white rounded-2xl p-6 text-center text-sm text-slate-500 border border-slate-100">Walang DP na due mula 2 araw ang nakalipas hanggang 5 araw mula ngayon. Para lumabas dito ang buyer, ilagay ang <b>DP Monthly Amount</b> at <b>DP Due Day</b> sa Edit Lead (Reserved o Partial DP).</div>`
+      : `<div class="bg-white rounded-2xl p-6 text-center text-sm text-slate-500 border border-slate-100">Walang lead dito. Tap <b>Add Lead</b> para magdagdag.</div>`;
+  }
   return list.map((l) => {
     const chatCount = state.data.chats.filter((c) => c.leadId === l.id && c.role !== 'System').length;
+    const dp = dpDueSoon(l);
+    const dpRow = isDpPayer(l) ? `
+      <div class="flex items-center gap-2 px-4 pb-3 -mt-1">
+        <span class="flex-1 min-w-0 text-[11px] font-semibold rounded-full px-2.5 py-1 truncate ${dp ? dpDueCls(dp) : 'bg-slate-50 text-slate-500'}">${dp ? esc(dpDueLabel(dp, true)) : 'DP tuwing ika-' + cleanDueDay(l.dpDueDay)} · ${esc(pesoWhole(l.dpMonthlyAmt))}/buwan</span>
+        <button type="button" data-action="copyDpReminder" data-id="${esc(l.id)}" class="shrink-0 inline-flex items-center gap-1 rounded-full bg-teal-700 text-white text-[11px] font-bold px-3 py-1.5 active:scale-95">${icon('copy', 'w-3.5 h-3.5')} DP Reminder</button>
+      </div>` : '';
     return `
-    <button type="button" data-action="openDeal" data-id="${esc(l.id)}" class="w-full text-left bg-white rounded-2xl p-4 shadow-sm border border-slate-100 active:scale-[.99]">
+    <div class="bg-white rounded-2xl shadow-sm border ${dp ? 'border-teal-200' : 'border-slate-100'}">
+    <button type="button" data-action="openDeal" data-id="${esc(l.id)}" class="w-full text-left p-4 rounded-2xl active:scale-[.99]">
       <div class="flex items-start gap-3">
         <span class="w-10 h-10 rounded-full bg-emerald-100 text-emerald-800 text-sm font-extrabold flex items-center justify-center shrink-0">${esc(initials(l.clientName))}</span>
         <div class="flex-1 min-w-0">
@@ -2550,7 +2832,8 @@ function leadCards() {
           </div>
         </div>
       </div>
-    </button>`;
+    </button>${dpRow}
+    </div>`;
   }).join('');
 }
 
@@ -2685,6 +2968,8 @@ function buyerCards() {
         </div>
         <div class="flex flex-wrap items-center gap-1.5 mt-2">
           <span class="text-[10px] font-bold border rounded-full px-2 py-0.5 ${FIN_STYLE[l.financing] || ''}">${esc(l.financing)}</span>
+          ${b.buyerType ? `<span class="text-[10px] font-bold rounded-full px-2 py-0.5 ${BUYER_TYPE_STYLE[b.buyerType] || 'bg-slate-100 text-slate-600'}">${esc(b.buyerType)}</span>` : ''}
+          ${isDpPayer(l) ? (() => { const d = dpDueSoon(l); return `<span class="text-[10px] font-semibold rounded-full px-2 py-0.5 ${d ? dpDueCls(d) : 'bg-slate-100 text-slate-600'}">${d ? esc(dpDueLabel(d)) : 'DP ' + esc(pesoWhole(l.dpMonthlyAmt)) + ' tuwing ika-' + cleanDueDay(l.dpDueDay)}</span>`; })() : ''}
           ${b.reservationDate ? `<span class="text-[10px] font-semibold bg-slate-100 text-slate-600 rounded-full px-2 py-0.5">Reserved ${esc(shortDate(b.reservationDate))}</span>` : ''}
           ${isLeader() ? `<span class="text-[10px] font-semibold bg-slate-100 text-slate-600 rounded-full px-2 py-0.5">Agent: ${esc(l.agentName)}</span>` : ''}
         </div>
@@ -2782,10 +3067,21 @@ function requirementsView(leadId) {
   const l = leadById(leadId);
   if (!l) return modalHeader('Requirements') + '<div class="p-6 text-sm text-slate-500">Buyer not found.</div>';
   const reqs = reqsOf(leadId);
-  const open = reqs.filter((r) => r.status !== 'Submitted');
+  const open = openReqs(leadId);
+  const type = buyerOf(leadId).buyerType || '';
   return `
     ${modalHeader('Requirements', l.clientName + ' · ' + (open.length ? open.length + ' pending' : 'complete na'))}
     <div class="flex-1 overflow-y-auto px-4 py-4 space-y-2.5" data-keep-scroll>
+      <div class="bg-white rounded-2xl border border-slate-100 p-3">
+        <div class="flex items-center justify-between mb-2">
+          <div class="text-[10px] font-bold uppercase text-slate-400">Buyer Type</div>
+          ${type ? '' : '<span class="text-[10px] font-bold text-amber-700">Pumili para sa tamang checklist</span>'}
+        </div>
+        <div class="grid grid-cols-3 gap-1.5">
+          ${BUYER_TYPES.map((t) => `<button type="button" data-action="buyerType" data-id="${esc(leadId)}" data-type="${esc(t)}" class="rounded-xl py-2.5 text-xs font-bold border ${type === t ? 'bg-emerald-700 text-white border-emerald-700' : 'bg-white text-slate-600 border-slate-200'} active:scale-[.97]">${esc(t)}</button>`).join('')}
+        </div>
+        <p class="text-[11px] text-slate-500 mt-2">Kapag pinalitan, ina-adjust ang checklist. Hindi nawawala ang na-submit na; ang mga hindi na kailangan ay itinatago lang (hindi binubura).</p>
+      </div>
       ${reqs.length ? reqs.map((r) => `
         <div class="bg-white rounded-2xl border ${r.status === 'Lacking / Re-upload' ? 'border-rose-200' : 'border-slate-100'} p-3">
           <div class="flex items-start gap-2">
@@ -2803,7 +3099,7 @@ function requirementsView(leadId) {
       <button type="button" data-action="reqForm" data-lead="${esc(leadId)}" class="w-full flex items-center justify-center gap-2 border border-dashed border-slate-300 text-slate-600 font-semibold rounded-2xl py-3">${icon('plus', 'w-4 h-4')} Add Requirement</button>
     </div>
     <div class="border-t border-slate-100 p-3 bg-white">
-      <button type="button" data-action="copyReminder" data-id="${esc(leadId)}" ${open.length ? '' : 'disabled'} class="w-full flex items-center justify-center gap-2 bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow active:scale-[.99] disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none">${icon('copy', 'w-4 h-4')} ${open.length ? 'Copy Taglish Reminder (' + open.length + ')' : 'Complete na lahat'}</button>
+      <button type="button" data-action="copyReminder" data-id="${esc(leadId)}" ${open.length ? '' : 'disabled'} class="w-full flex items-center justify-center gap-2 bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow active:scale-[.99] disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none">${icon('copy', 'w-4 h-4')} ${open.length ? 'Copy Taglish Docs Reminder (' + open.length + ' missing)' : 'Complete na lahat'}</button>
     </div>`;
 }
 
@@ -2987,6 +3283,14 @@ function leadFormView(l) {
         <div><label class="label">Next Follow-Up</label><input name="nextFollowUp" type="date" class="field" value="${esc(v.nextFollowUp || '')}"></div>
         <div><label class="label">Follow-Up Note</label><input name="followUpNote" class="field" maxlength="300" value="${esc(v.followUpNote || '')}" placeholder="e.g. Itanong ang budget"></div>
       </div>
+      <div class="rounded-2xl border border-teal-100 bg-teal-50/40 p-3 space-y-2">
+        <div class="text-xs font-bold text-teal-900">DP / Equity (para sa Reserved buyers)</div>
+        <div class="grid grid-cols-2 gap-3">
+          <div><label class="label">DP Monthly Amount (₱)</label><input name="dpMonthlyAmt" type="number" inputmode="decimal" min="0" step="any" class="field" value="${esc(num(v.dpMonthlyAmt) ? v.dpMonthlyAmt : '')}" placeholder="e.g. 12500"></div>
+          <div><label class="label">DP Due Day (1–31)</label><input name="dpDueDay" type="number" inputmode="numeric" min="1" max="31" step="1" class="field" value="${esc(cleanDueDay(v.dpDueDay) || '')}" placeholder="e.g. 15"></div>
+        </div>
+        <p class="text-[11px] text-slate-500">Lalabas sa DP Due kapag Reserved o Partial DP ang buyer: mula 5 araw bago ang due day hanggang 2 araw pagkalipas nito.</p>
+      </div>
       ${isLeader() ? `
       <div>
         <label class="label">Assigned Agent</label>
@@ -3097,6 +3401,12 @@ function dealRoomView(l) {
             <button type="button" data-action="openReqs" data-id="${esc(l.id)}" class="rounded-xl py-2.5 text-xs font-bold ${open ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-800'}">${open ? open + ' Pending' : 'Docs Complete'}</button>
             <button type="button" data-action="commissionForm" data-id="${esc(l.id)}" class="rounded-xl py-2.5 text-xs font-bold ${PAYOUT_STYLE[b.payoutStage] || 'bg-slate-50'}">${esc(PAYOUT_SHORT[b.payoutStage] || 'Commission')}</button>
           </div>
+          ${isDpPayer(l) ? (() => { const d = dpDueSoon(l); return `
+          <div class="flex items-center gap-2 mt-2">
+            <span class="flex-1 min-w-0 text-[11px] font-semibold rounded-full px-2.5 py-1 truncate ${d ? dpDueCls(d) : 'bg-slate-50 text-slate-500'}">${d ? esc(dpDueLabel(d, true)) : 'DP tuwing ika-' + cleanDueDay(l.dpDueDay)} · ${esc(pesoWhole(l.dpMonthlyAmt))}/buwan</span>
+            <button type="button" data-action="copyDpReminder" data-id="${esc(l.id)}" class="shrink-0 inline-flex items-center gap-1 rounded-full bg-teal-700 text-white text-[11px] font-bold px-3 py-1.5">${icon('copy', 'w-3.5 h-3.5')} DP Reminder</button>
+          </div>`; })() : !DP_PAYING_DEALS.includes(b.dealStatus) ? '' : `
+          <button type="button" data-action="leadForm" data-id="${esc(l.id)}" class="w-full mt-2 text-[11px] font-semibold text-teal-800 bg-teal-50 rounded-xl py-2">+ Ilagay ang monthly DP at due day (para sa DP Due alerts)</button>`}
         </div>`;
         })() : ''}
 
@@ -3744,6 +4054,21 @@ const Actions = {
   copyReminder: async (el) => {
     const ok = await copyText(reminderText(el.dataset.id));
     toast(ok ? 'Reminder copied. I-paste sa Messenger o Viber.' : 'Copy failed. Try again.', ok ? 'ok' : 'error');
+  },
+  copyDpReminder: async (el) => {
+    const l = leadById(el.dataset.id);
+    if (!l) return;
+    const ok = await copyText(dpReminderText(l));
+    toast(ok ? 'DP reminder copied. I-paste sa Messenger o Viber.' : 'Copy failed. Try again.', ok ? 'ok' : 'error');
+  },
+  buyerType: async (el) => {
+    const l = leadById(el.dataset.id);
+    const type = el.dataset.type;
+    if (!l || buyerOf(l.id).buyerType === type) return;
+    const res = await mutate('setBuyerType', { leadId: l.id, buyerType: type }, 'Buyer Type: ' + type + '. Na-update ang checklist.', 'Updating...');
+    if (!res) return;
+    refreshModal(requirementsView(l.id));
+    renderMain();
   },
   leadForm: (el) => {
     const lead = el.dataset.id ? leadById(el.dataset.id) : null;

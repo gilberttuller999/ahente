@@ -3537,12 +3537,32 @@ function installHelpView() {
 
 /* ============================== TEAM AND ACCOUNT ========================= */
 
+/* v1.6.3 Plan limit from the License Sheet (TL only). max 0 = no limit. */
+function planInfo() {
+  const l = state.license || {};
+  const team = (state.data && state.data.team) || [];
+  const used = team.filter((u) => u.active).length;
+  const max = Number(l.maxUsers) || 0;
+  return { plan: l.plan || '', max, used, full: max > 0 && used >= max };
+}
+
+function planBox() {
+  const p = planInfo();
+  if (!p.plan && !p.max) return '';
+  return `
+      <div class="rounded-2xl px-4 py-3 text-sm ${p.full ? 'bg-amber-50 border border-amber-200 text-amber-900' : 'bg-emerald-50 text-emerald-900'}">
+        <div class="font-bold">${esc(p.plan || 'Plan')} · ${p.used} / ${p.max || '∞'} users</div>
+        ${p.full ? `<div class="text-[12px] mt-1 leading-relaxed">Puno na ang plan. Para magdagdag, i-Off muna ang isang member, o mag-upgrade ng plan: <b>${esc((state.license || {}).contact || '')}</b></div>` : ''}
+      </div>`;
+}
+
 function teamView() {
   const team = state.data.team || [];
   const activeCount = team.filter((u) => u.active).length;
   return `
     ${modalHeader('Team Members', activeCount + ' active · ' + team.length + ' total')}
     <div class="flex-1 overflow-y-auto px-4 py-4 space-y-3">
+      ${planBox()}
       <button type="button" data-action="userForm" class="w-full flex items-center justify-center gap-2 bg-emerald-700 text-white font-bold rounded-2xl py-3 shadow active:scale-[.99]">${icon('plus')} Add Member</button>
       <div class="bg-white rounded-2xl border border-slate-100 divide-y divide-slate-100">
         ${team.map((u) => `
@@ -3596,6 +3616,7 @@ function teamSettingsView() {
       <div class="pt-4 border-t border-slate-100 space-y-1.5 text-sm">
         <div class="font-bold text-slate-900">Subscription</div>
         <div class="flex justify-between"><span class="text-slate-500">Status</span><span class="font-semibold ${l.state === 'ok' ? 'text-emerald-700' : 'text-rose-700'}">${esc(statusText)}</span></div>
+        ${l.plan || l.maxUsers ? `<div class="flex justify-between"><span class="text-slate-500">Plan</span><span class="font-semibold">${esc(l.plan || 'Plan')} · ${planInfo().used} / ${l.maxUsers || '∞'} users</span></div>` : ''}
         ${l.until ? `<div class="flex justify-between"><span class="text-slate-500">Hanggang</span><span class="font-semibold">${esc(fmtDate(l.until))}</span></div>` : ''}
         ${l.pauseOn ? `<div class="flex justify-between"><span class="text-slate-500">Mapo-pause sa</span><span class="font-semibold text-rose-700">${esc(fmtDate(l.pauseOn))}</span></div>` : ''}
         <p class="text-[12px] text-slate-600 pt-1">Para mag-renew o magtanong: <b>${esc(l.contact || '')}</b></p>

@@ -620,8 +620,9 @@ const LocalBackend = {
   handle(action, payload, token) {
     const db = this.load();
     try {
-      if (action === 'ping') return { ok: true, app: 'Ahente', mode: 'local', version: '1.6', teamName: db.teamName || 'Demo Team', time: nowIso() };
+      if (action === 'ping') return { ok: true, app: 'Ahente', mode: 'local', version: '1.6.2', teamName: db.teamName || 'Demo Team', time: nowIso() };
       if (action === 'login') return this.login(db, payload || {});
+      if (action === 'forgotPin') return { ok: true, message: 'Demo mode: sa totoong team, lalabas ito sa app ng Team Leader at siya ang magre-reset ng PIN mo.' };
       const userId = db.sessions[token];
       const user = db.users.find((u) => u.id === userId && u.active);
       if (!user) return { ok: false, code: 'AUTH', error: 'Session expired. Please log in again.' };
@@ -1123,7 +1124,7 @@ const LocalBackend = {
     const current = String(p.currentPin || '').trim();
     if (String(user.pin) !== current) throw new Error('Current PIN is wrong.');
     const np = String(p.newPin || '').trim();
-    if (!/^\d{4,8}$/.test(np)) throw new Error('New PIN must be 4 to 8 numbers.');
+    if (!/^\d{6,8}$/.test(np)) throw new Error('New PIN must be 6 to 8 numbers.');
     if (np !== String(p.confirmPin || '').trim()) throw new Error('New PIN and Confirm PIN do not match.');
     if (np === current) throw new Error('Use a new PIN, not the old one.');
     if (isWeakPin(np)) throw new Error('That PIN is too easy to guess. Pick another.');
@@ -1252,6 +1253,8 @@ const Api = {
       }
       if (res && res.code === 'AUTH') {
         clearSession();
+        clearDataCache();   // v1.6.2: no leads left on the phone after a login expires or is removed
+        state.data = { properties: [], leads: [], chats: [], announcements: [], agents: [], leaderboard: [], team: [] };
         state.user = null;
         state.token = null;
         closeModal(true);
@@ -1368,7 +1371,9 @@ function applyData(d, fromCache) {
     announcements: d.announcements || [],
     agents: d.agents || [],
     leaderboard: d.leaderboard || [],
-    team: d.team || []
+    team: d.team || [],
+    pinRequests: d.pinRequests || [],
+    backup: d.backup || null
   };
   const before = state.paused + '|' + (state.license && state.license.state) + '|' + state.teamName;
   if (d.teamName) setTeamName(d.teamName);
@@ -1990,12 +1995,13 @@ function loginView() {
         </div>
         <p id="loginError" class="hidden text-sm text-rose-600 font-medium"></p>
         <button type="submit" class="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-2xl py-3.5 active:scale-[.99] shadow-lg shadow-emerald-900/20">Log In</button>
+        <button type="button" data-action="forgotPin" class="w-full text-sm font-semibold text-emerald-700 py-1">Nakalimutan ang PIN?</button>
         ${demoVisible() ? `
         <div class="text-[11px] text-slate-500 leading-relaxed bg-slate-50 rounded-xl p-3">
           Demo accounts: Team Leader <b>TL-001</b> PIN <b>1234</b>. Agents <b>AG-101</b> to <b>AG-104</b>, PIN <b>1111</b>, <b>2222</b>, <b>3333</b>, <b>4444</b>.
         </div>` : `
         <div class="text-[11px] text-slate-500 leading-relaxed bg-slate-50 rounded-xl p-3">
-          Wala ka pang account o nakalimutan ang PIN? Message your Team Leader.
+          Wala ka pang account? Message your Team Leader.
         </div>`}
       </form>
 
@@ -2203,6 +2209,8 @@ function homeView() {
       <p class="text-sm text-slate-500">${greeting()},</p>
       <h2 class="text-2xl font-extrabold text-slate-900 tracking-tight">${esc(firstName(state.user.name))}</h2>
     </div>
+
+    ${pinRequestsCard()}
 
     ${dueTodayView()}
 
@@ -3548,6 +3556,7 @@ function teamView() {
                   ? '<span class="text-[10px] font-bold bg-emerald-50 text-emerald-700 rounded-full px-2 py-0.5">Active</span>'
                   : '<span class="text-[10px] font-bold bg-slate-200 text-slate-600 rounded-full px-2 py-0.5">Off</span>'}
                 ${u.active && u.mustChangePin ? '<span class="text-[10px] font-bold bg-amber-50 text-amber-700 rounded-full px-2 py-0.5">Hindi pa nakaka-login</span>' : ''}
+                ${u.active && (state.data.pinRequests || []).some((r) => r.userId === u.id) ? '<span class="text-[10px] font-bold bg-amber-500 text-white rounded-full px-2 py-0.5">Humihingi ng PIN reset</span>' : ''}
               </div>
             </div>
             ${icon('pencil', 'w-4 h-4 text-slate-400')}
@@ -3581,6 +3590,8 @@ function teamSettingsView() {
         <p class="text-[12px] text-slate-500">Walang team link sa Local Demo Mode.</p>`}
       </div>
 
+      ${backupBox()}
+
       ${l.state && l.state !== 'off' ? `
       <div class="pt-4 border-t border-slate-100 space-y-1.5 text-sm">
         <div class="font-bold text-slate-900">Subscription</div>
@@ -3591,6 +3602,23 @@ function teamSettingsView() {
         ${l.appId ? `<p class="text-[11px] text-slate-400 break-all">App ID: ${esc(l.appId)}</p>` : ''}
       </div>` : ''}
     </form>`;
+}
+
+/* v1.6.2 Auto Backup status (Team Leaders, Sheets mode). Turned on in the Google Sheet menu. */
+function backupBox() {
+  const b = state.data.backup;
+  if (!b) return '';
+  const late = b.on && (!b.last || (Date.now() - Date.parse(b.last)) > 2 * 86400000);
+  return `
+      <div class="pt-4 border-t border-slate-100 space-y-1.5 text-sm">
+        <div class="font-bold text-slate-900">Auto Backup (Google Drive)</div>
+        <div class="flex justify-between"><span class="text-slate-500">Status</span><span class="font-semibold ${b.on && !late ? 'text-emerald-700' : 'text-rose-700'}">${b.on ? 'ON, araw-araw' : 'OFF'}</span></div>
+        <div class="flex justify-between"><span class="text-slate-500">Huling backup</span><span class="font-semibold">${b.last ? esc(fmtDate(b.last.slice(0, 10))) : 'Wala pa'}</span></div>
+        ${b.error ? `<p class="text-[12px] text-rose-700">May pumalyang backup. Sa Google Sheet: menu Ahente > I-backup ngayon.</p>` : ''}
+        <p class="text-[12px] text-slate-600 leading-relaxed">${b.on
+          ? 'Nasa Drive folder na "Ahente Backups" ang huling 30 araw. Tip: i-share ang folder sa isa mo pang Gmail.'
+          : 'Para i-ON: buksan ang Google Sheet ng team, menu Ahente > I-ON ang Auto Backup.'}</p>
+      </div>`;
 }
 
 function suggestAgentCode() {
@@ -3643,6 +3671,45 @@ function inviteText(u, pin) {
   ].join('\n')).replace('{LINK}', () => link);   // the link keeps its _ (plainText removes _)
 }
 
+/* v1.6.2 Forgot PIN: the request goes to the Team Leader, who decides. */
+function forgotPinView(prefill) {
+  return `
+    ${modalHeader('Nakalimutan ang PIN?', state.teamName || '')}
+    <form data-submit="forgotPin" class="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+      <p class="text-sm text-slate-600 leading-relaxed">I-type ang Agent Code o email mo. Malalaman ito ng <b>Team Leader</b> ninyo sa app, at siya ang magbibigay ng bagong temporary PIN (sa Messenger o text).</p>
+      <div><label class="label">Email or Agent Code</label><input name="login" class="field" required maxlength="120" autocapitalize="none" value="${esc(prefill || '')}" placeholder="e.g. AG-101"></div>
+      <p data-forgot-msg class="hidden text-sm font-semibold text-emerald-800 bg-emerald-50 rounded-xl p-3 leading-relaxed"></p>
+      <button type="submit" class="w-full bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow active:scale-[.99]">Ipaalam sa Team Leader</button>
+      <p class="text-[11px] text-slate-500 leading-relaxed">Para sa seguridad, hindi ipinapadala ng app ang PIN kahit kanino. Ang Team Leader lang ang makakapag-reset.</p>
+    </form>`;
+}
+
+function pinRequestsCard() {
+  const reqs = isLeader() ? (state.data.pinRequests || []) : [];
+  if (!reqs.length) return '';
+  return `
+    <div class="bg-white rounded-3xl shadow-sm border-2 border-amber-200 overflow-hidden">
+      <div class="flex items-center gap-2 px-4 pt-4 pb-2">
+        <span class="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">${icon('bell', 'w-5 h-5')}</span>
+        <div class="flex-1 min-w-0">
+          <h3 class="font-extrabold text-slate-900 leading-tight">Humihingi ng PIN reset</h3>
+          <p class="text-[11px] text-slate-500">Nakalimutan nila ang PIN. I-reset kung kilala mo sila.</p>
+        </div>
+        <span class="text-sm font-extrabold rounded-full px-3 py-1 bg-amber-500 text-white">${reqs.length}</span>
+      </div>
+      <div class="divide-y divide-slate-100">
+        ${reqs.map((r) => `
+        <div class="flex items-center gap-3 px-4 py-3">
+          <div class="flex-1 min-w-0">
+            <div class="font-bold text-sm text-slate-900 truncate">${esc(r.name)}</div>
+            <div class="text-[11px] text-slate-500 truncate">${esc(r.agentCode)} · ${esc(timeAgo(r.createdAt))}</div>
+          </div>
+          <button type="button" data-action="resetPin" data-id="${esc(r.userId)}" class="shrink-0 text-xs font-bold text-amber-900 bg-amber-100 rounded-xl px-3 py-2 active:scale-[.98]">Reset PIN</button>
+        </div>`).join('')}
+      </div>
+    </div>`;
+}
+
 function tempPinView(u, pin) {
   state.lastInvite = inviteText(u, pin);
   return `
@@ -3671,7 +3738,7 @@ function pinFormHtml(submit, buttonLabel, currentLabel) {
         ${pinInput('newPin', 'New PIN', 'new-password')}
         ${pinInput('confirmPin', 'Confirm New PIN', 'new-password')}
       </div>
-      <p class="text-[11px] text-slate-500">4 hanggang 8 numero. Huwag gamitin ang 1234, 0000 o birthday.</p>
+      <p class="text-[11px] text-slate-500">6 hanggang 8 numero. Huwag gamitin ang 123456, 000000 o birthday.</p>
       <p data-pin-msg class="hidden text-sm font-semibold text-rose-600"></p>
       <button type="submit" class="w-full bg-emerald-700 text-white font-bold rounded-2xl py-3.5 shadow active:scale-[.99]">${buttonLabel}</button>
     </form>`;
@@ -3718,7 +3785,7 @@ async function submitPin(form) {
   const d = formData(form);
   const msg = form.querySelector('[data-pin-msg]');
   const show = (t) => { msg.textContent = t; msg.classList.remove('hidden'); };
-  if (!/^\d{4,8}$/.test(d.newPin)) return show('Ang New PIN ay dapat 4 hanggang 8 numero.');
+  if (!/^\d{6,8}$/.test(d.newPin)) return show('Ang New PIN ay dapat 6 hanggang 8 numero.');
   if (d.newPin !== d.confirmPin) return show('Hindi magkapareho ang New PIN at Confirm New PIN.');
   if (d.newPin === d.currentPin) return show('Gumamit ng bagong PIN, hindi ang dati.');
   if (isWeakPin(d.newPin)) return show('Masyadong madaling hulaan ang PIN na ito. Pumili ng iba.');
@@ -3908,6 +3975,10 @@ const Actions = {
   userForm: (el) => {
     const u = el.dataset.id ? (state.data.team || []).find((x) => x.id === el.dataset.id) : null;
     openModal(userFormView(u));
+  },
+  forgotPin: () => {
+    const typed = ($('#loginId') && $('#loginId').value) || '';
+    openModal(forgotPinView(typed));
   },
   resetPin: async (el) => {
     const u = (state.data.team || []).find((x) => x.id === el.dataset.id);
@@ -4212,6 +4283,22 @@ const Submits = {
   login: (form) => {
     const d = formData(form);
     loginWith(d.login, d.pin);
+  },
+  forgotPin: async (form) => {
+    const d = formData(form);
+    const box = form.querySelector('[data-forgot-msg]');
+    const btn = form.querySelector('button[type="submit"]');
+    btn.disabled = true;
+    try {
+      const res = await Api.raw('forgotPin', { login: d.login });
+      if (!res || !res.ok) throw new Error((res && res.error) || 'Hindi naipadala. Subukan ulit.');
+      box.textContent = res.message;
+      box.classList.remove('hidden');
+      btn.textContent = 'Naipaalam na';
+    } catch (err) {
+      btn.disabled = false;
+      toast(err.message, 'error');
+    }
   },
   project: async (form) => {
     const d = formData(form);
